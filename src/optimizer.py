@@ -100,7 +100,7 @@ def create_param_specs() -> list[ParamSpec]:
     specs.append(ParamSpec(
         name="atr.sl_multiplier",
         kind="float",
-        low=1.0, high=3.0, step=0.25, default=1.5, tier=1,
+        low=1.0, high=3.0, step=0.1, default=1.5, tier=1,
         description="ATR止损乘数 — 初始止损距离 = ATR(短) × 此值，直接影响单笔风险敞口",
     ))
     specs.append(ParamSpec(
@@ -112,13 +112,13 @@ def create_param_specs() -> list[ParamSpec]:
     specs.append(ParamSpec(
         name="psar.step",
         kind="float",
-        low=0.005, high=0.050, step=0.005, default=0.02, tier=1,
+        low=0.01, high=0.05, step=0.01, default=0.02, tier=1,
         description="Parabolic SAR加速因子步长 — 值越小SAR越贴近价格，信号越频繁",
     ))
     specs.append(ParamSpec(
         name="psar.maximum",
         kind="float",
-        low=0.10, high=0.50, step=0.05, default=0.2, tier=1,
+        low=0.1, high=0.5, step=0.1, default=0.2, tier=1,
         description="Parabolic SAR最大加速因子 — 趋势持续时SAR加速的上限",
     ))
     specs.append(ParamSpec(
@@ -164,7 +164,7 @@ def create_param_specs() -> list[ParamSpec]:
     specs.append(ParamSpec(
         name="atr.long_trail_multiplier",
         kind="float",
-        low=1.0, high=3.5, step=0.25, default=2.0, tier=3,
+        low=1.0, high=3.5, step=0.1, default=2.0, tier=3,
         description="多单移动止损ATR乘数 — 值越大移动止损线越宽松",
     ))
     specs.append(ParamSpec(
@@ -457,6 +457,7 @@ def evaluate_trial(
     base_config: dict,
     data: dict[str, np.ndarray],
     config: dict | None = None,
+    cache: IndicatorCache | None = None,
 ) -> dict:
     """对一组参数执行完整的回测流水线，返回所有结果。
 
@@ -469,6 +470,9 @@ def evaluate_trial(
         base_config:  基准嵌套配置字典（来自YAML文件）。
         data:         完整数据集字典（已切片到优化窗口）。
         config:       优化器运行配置（保留字段，当前未使用）。
+        cache:        预计算指标缓存（:class:`IndicatorCache`），用于避免
+                      网格搜索中重复计算相同的指标变体。若为 ``None``
+                      则原地计算指标。
 
     返回:
         dict: 包含以下键的结果字典:
@@ -488,34 +492,59 @@ def evaluate_trial(
     data_copy = dict(data)
 
     try:
-        # ── 2-3. 计算指标（与main.py:130-157流程完全一致） ──
-        psar = calc_psar(
-            data_copy["high"],
-            data_copy["low"],
-            cfg["psar"]["step"],
-            cfg["psar"]["maximum"],
-        )
+        # ── 2-3. 计算指标（cache优先，与main.py:130-157流程完全一致） ──
 
-        atr_short = calc_atr(
-            data_copy["high"],
-            data_copy["low"],
-            data_copy["close"],
-            cfg["atr"]["short_period"],
-        )
+        # PSAR — cache优先
+        psar = None
+        if cache is not None:
+            psar = cache.get_psar(cfg["psar"]["step"], cfg["psar"]["maximum"])
+        if psar is None:
+            psar = calc_psar(
+                data_copy["high"],
+                data_copy["low"],
+                cfg["psar"]["step"],
+                cfg["psar"]["maximum"],
+            )
 
-        atr_long = calc_atr(
-            data_copy["high"],
-            data_copy["low"],
-            data_copy["close"],
-            cfg["atr"]["long_period"],
-        )
+        # ATR(短) — cache优先
+        atr_short = None
+        if cache is not None:
+            atr_short = cache.get_atr(cfg["atr"]["short_period"])
+        if atr_short is None:
+            atr_short = calc_atr(
+                data_copy["high"],
+                data_copy["low"],
+                data_copy["close"],
+                cfg["atr"]["short_period"],
+            )
 
-        macd_line, signal_line, histogram = calc_macd(
-            data_copy["close"],
-            cfg["macd"]["fast"],
-            cfg["macd"]["slow"],
-            cfg["macd"]["signal"],
-        )
+        # ATR(长) — cache优先
+        atr_long = None
+        if cache is not None:
+            atr_long = cache.get_atr(cfg["atr"]["long_period"])
+        if atr_long is None:
+            atr_long = calc_atr(
+                data_copy["high"],
+                data_copy["low"],
+                data_copy["close"],
+                cfg["atr"]["long_period"],
+            )
+
+        # MACD — cache优先
+        macd_cached = None
+        if cache is not None:
+            macd_cached = cache.get_macd(
+                cfg["macd"]["fast"], cfg["macd"]["slow"], cfg["macd"]["signal"]
+            )
+        if macd_cached is not None:
+            macd_line, signal_line, histogram = macd_cached
+        else:
+            macd_line, signal_line, histogram = calc_macd(
+                data_copy["close"],
+                cfg["macd"]["fast"],
+                cfg["macd"]["slow"],
+                cfg["macd"]["signal"],
+            )
 
         # ── 4. 生成信号 ──────────────────────────────────────────
         signals = generate_signals(
@@ -857,6 +886,91 @@ def save_optimization_results(ranked: list[dict], filepath: str) -> None:
             writer.writerow(row)
 
 
+# ---- 预计算指示器缓存 ----
+
+
+class IndicatorCache:
+    """预计算指标缓存 — 避免网格搜索中重复计算相同的指标变体。
+
+    Tier 1网格搜索中，PSAR仅有 step×max=5×5=25个变体，
+    ATR短/长周期固定，MACD参数固定 — 但每组合都会重新计算。
+    预计算这28个数组可消除 ~1000ms/组合的重复计算。
+    """
+
+    def __init__(self) -> None:
+        self._psar: dict[tuple[float, float], np.ndarray] = {}
+        self._atr: dict[int, np.ndarray] = {}
+        self._macd: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._compute_count = 0
+        self._hit_count = 0
+
+    # ── PSAR ─────────────────────────────────────────────
+    def store_psar(self, step: float, maximum: float, arr: np.ndarray) -> None:
+        self._psar[(step, maximum)] = arr
+        self._compute_count += 1
+
+    def get_psar(self, step: float, maximum: float) -> np.ndarray | None:
+        arr = self._psar.get((step, maximum))
+        if arr is not None:
+            self._hit_count += 1
+        return arr
+
+    # ── ATR ──────────────────────────────────────────────
+    def store_atr(self, period: int, arr: np.ndarray) -> None:
+        self._atr[period] = arr
+        self._compute_count += 1
+
+    def get_atr(self, period: int) -> np.ndarray | None:
+        arr = self._atr.get(period)
+        if arr is not None:
+            self._hit_count += 1
+        return arr
+
+    # ── MACD ─────────────────────────────────────────────
+    def store_macd(self, fast: int, slow: int, signal: int, arrs: tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
+        self._macd[(fast, slow, signal)] = arrs
+        self._compute_count += 1
+
+    def get_macd(self, fast: int, slow: int, signal: int) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        arrs = self._macd.get((fast, slow, signal))
+        if arrs is not None:
+            self._hit_count += 1
+        return arrs
+
+    # ── 统计 ─────────────────────────────────────────────
+    @property
+    def stats(self) -> dict:
+        return {"compute": self._compute_count, "hit": self._hit_count}
+
+
+def _extract_unique_indicator_params(vectors: list[dict]) -> dict[str, set]:
+    """从参数向量列表中提取唯一指示器参数值。
+
+    分析所有网格向量，提取PSAR/ATR/MACD参数的唯一值集合。
+    用于预计算指示器缓存 — 只计算每个唯一参数组合一次。
+
+    返回:
+        dict: {"psar.step": set[float], "psar.maximum": set[float],
+               "atr.short_period": set[int], "atr.long_period": set[int],
+               "macd.fast": set[int], "macd.slow": set[int], "macd.signal": set[int]}
+    """
+    unique: dict[str, set] = {
+        "psar.step": set(),
+        "psar.maximum": set(),
+        "atr.short_period": set(),
+        "atr.long_period": set(),
+        "macd.fast": set(),
+        "macd.slow": set(),
+        "macd.signal": set(),
+    }
+    for v in vectors:
+        for key in unique:
+            val = v.get(key)
+            if val is not None:
+                unique[key].add(val)
+    return unique
+
+
 # ---- T4前期: 断点续跑辅助函数 ----
 
 
@@ -924,6 +1038,7 @@ def _grid_worker(
     base_config: dict,
     data: dict[str, np.ndarray],
     fitness_fn: str,
+    cache: IndicatorCache | None = None,
 ) -> dict:
     """单个网格搜索worker — 浅拷贝data防止atr_short跨进程污染。
 
@@ -945,7 +1060,7 @@ def _grid_worker(
     # ── 浅拷贝data字典，避免多进程间的atr_short键交叉污染 ──
     local_data = dict(data)
 
-    result = evaluate_trial(trial_params, base_config, local_data)
+    result = evaluate_trial(trial_params, base_config, local_data, cache=cache)
 
     if "error" in result:
         return {"params": trial_params, "fitness": -9999.0, "error": result["error"]}
@@ -1059,9 +1174,47 @@ def run_grid_search(
             file=sys.stderr,
         )
 
+    # ── 1.5 预计算指标缓存 ───────────────────────────────
+    indicator_cache = None
+    if checkpoint_path:  # 只在有checkpoint时启用缓存（仅网格搜索路径）
+        unique_params = _extract_unique_indicator_params(vectors)
+        t_pre = time.perf_counter()
+        indicator_cache = IndicatorCache()
+
+        # PSAR
+        for step in unique_params["psar.step"]:
+            for m in unique_params["psar.maximum"]:
+                indicator_cache.store_psar(step, m,
+                    calc_psar(data["high"], data["low"], step, m))
+
+        # ATR — 若向量中无值则使用base_config默认值
+        atr_short_periods = unique_params["atr.short_period"] or {base_config["atr"]["short_period"]}
+        atr_long_periods = unique_params["atr.long_period"] or {base_config["atr"]["long_period"]}
+        for period in atr_short_periods | atr_long_periods:
+            indicator_cache.store_atr(period,
+                calc_atr(data["high"], data["low"], data["close"], period))
+
+        # MACD — 若向量中无值则使用base_config默认值
+        macd_fast_vals = unique_params["macd.fast"] or {base_config["macd"]["fast"]}
+        macd_slow_vals = unique_params["macd.slow"] or {base_config["macd"]["slow"]}
+        macd_signal_vals = unique_params["macd.signal"] or {base_config["macd"]["signal"]}
+        for fast in macd_fast_vals:
+            for slow in macd_slow_vals:
+                for sig in macd_signal_vals:
+                    line, sl, hist = calc_macd(data["close"], fast, slow, sig)
+                    indicator_cache.store_macd(fast, slow, sig, (line, sl, hist))
+
+        t_post = time.perf_counter()
+        if verbose:
+            print(
+                f"[网格搜索] 预计算 {indicator_cache.stats['compute']} 个指标缓存, "
+                f"耗时 {t_post - t_pre:.1f}s",
+                file=sys.stderr,
+            )
+
     # ── 2. 准备worker参数 ──────────────────────────────────
     worker_args = [
-        (v, base_config, data, fitness_fn) for v in vectors
+        (v, base_config, data, fitness_fn, indicator_cache) for v in vectors
     ]
 
     # ── 3. 并行执行（imap_unordered + 断点写入） ──────────
@@ -1254,9 +1407,13 @@ def run_optuna_study(
                     spec.name, int(spec.low), int(spec.high)
                 )
             else:
-                trial_params[spec.name] = trial.suggest_float(
-                    spec.name, spec.low, spec.high
+                raw = trial.suggest_float(
+                    spec.name, spec.low, spec.high, step=spec.step
                 )
+                # 消除浮点精度误差 — 按step的小数位数截断
+                step_str = str(spec.step)
+                decimals = len(step_str.split(".")[1]) if "." in step_str else 0
+                trial_params[spec.name] = round(raw, decimals)
 
         # ── 参数约束验证 — 不合法组合直接剪枝 ──────────
         if not validate_trial_params(trial_params):
@@ -1321,6 +1478,12 @@ def run_optuna_study(
 
         summary = t.user_attrs.get("summary")
         trial_params = t.params
+        # 消除IEEE 754显示精度误差
+        for spec in specs:
+            if spec.kind == "float" and spec.name in trial_params:
+                step_str = str(spec.step)
+                decimals = len(step_str.split(".")[1]) if "." in step_str else 0
+                trial_params[spec.name] = round(trial_params[spec.name], decimals)
 
         calmar = 0.0
         sharpe = 0.0

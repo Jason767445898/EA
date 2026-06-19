@@ -272,10 +272,10 @@ class TestGenerateGridVectors:
         ]
 
     @pytest.mark.slow
-    def test_tier1_generates_approximately_123k(self, specs: list[ParamSpec]) -> None:
-        """Tier 1应生成约123,120个有效组合（误差在1%以内）。"""
+    def test_tier1_generates_approximately_80k(self, specs: list[ParamSpec]) -> None:
+        """Tier 1应生成约79,800个有效组合（步长调整后降低35%，误差在1%以内）。"""
         vectors = generate_grid_vectors(specs, tier=1)
-        expected = 123120
+        expected = 79800
         lower = int(expected * 0.99)
         upper = int(expected * 1.01)
         assert lower <= len(vectors) <= upper, (
@@ -908,3 +908,99 @@ class TestBuildCheckpointRow:
         assert row["calmar"] == 0.0
         assert row["trades"] == 0
         assert row["signature"] == ""
+
+
+# ---------------------------------------------------------------------------
+# TestIndicatorCache — 指标缓存单元测试
+# ---------------------------------------------------------------------------
+
+
+class TestIndicatorCache:
+    """IndicatorCache 预计算指标缓存的单元测试。"""
+
+    def test_store_and_get_psar(self) -> None:
+        """store_psar后 get_psar返回相同数组。"""
+        from src.optimizer import IndicatorCache
+        import numpy as np
+        cache = IndicatorCache()
+        arr = np.array([1.0, 2.0, 3.0])
+        cache.store_psar(0.02, 0.2, arr)
+        result = cache.get_psar(0.02, 0.2)
+        assert result is not None
+        assert np.array_equal(result, arr)
+
+    def test_get_psar_miss_returns_none(self) -> None:
+        """未存储的PSAR组合返回None。"""
+        from src.optimizer import IndicatorCache
+        cache = IndicatorCache()
+        assert cache.get_psar(0.03, 0.3) is None
+
+    def test_store_and_get_atr(self) -> None:
+        """store_atr后 get_atr返回相同数组。"""
+        from src.optimizer import IndicatorCache
+        import numpy as np
+        cache = IndicatorCache()
+        arr = np.array([0.5, 0.6, 0.7])
+        cache.store_atr(14, arr)
+        result = cache.get_atr(14)
+        assert result is not None
+        assert np.array_equal(result, arr)
+
+    def test_store_and_get_macd(self) -> None:
+        """store_macd后 get_macd返回相同三元组。"""
+        from src.optimizer import IndicatorCache
+        import numpy as np
+        cache = IndicatorCache()
+        line = np.array([1.0, 2.0])
+        sig = np.array([0.5, 1.0])
+        hist = np.array([0.5, 1.0])
+        cache.store_macd(12, 26, 9, (line, sig, hist))
+        result = cache.get_macd(12, 26, 9)
+        assert result is not None
+        assert np.array_equal(result[0], line)
+        assert np.array_equal(result[1], sig)
+        assert np.array_equal(result[2], hist)
+
+    def test_stats_count(self) -> None:
+        """统计字段正确记录计算次数和命中次数。"""
+        from src.optimizer import IndicatorCache
+        import numpy as np
+        cache = IndicatorCache()
+        cache.store_psar(0.02, 0.2, np.array([1.0]))
+        cache.get_psar(0.02, 0.2)  # hit
+        cache.get_psar(0.03, 0.3)  # miss — not counted as hit
+        cache.store_atr(14, np.array([0.5]))
+        cache.get_atr(14)           # hit
+        assert cache.stats["compute"] == 2  # psar + atr
+        assert cache.stats["hit"] == 2      # psar hit + atr hit
+
+
+# ---------------------------------------------------------------------------
+# TestExtractUniqueIndicatorParams — 参数提取单元测试
+# ---------------------------------------------------------------------------
+
+
+class TestExtractUniqueIndicatorParams:
+    """_extract_unique_indicator_params 参数提取的单元测试。"""
+
+    def test_extracts_unique_values(self) -> None:
+        """正确提取每个参数的唯一值集合。"""
+        from src.optimizer import _extract_unique_indicator_params
+        vectors = [
+            {"psar.step": 0.01, "psar.maximum": 0.1, "atr.short_period": 14, "atr.long_period": 50, "macd.fast": 12, "macd.slow": 26, "macd.signal": 9},
+            {"psar.step": 0.01, "psar.maximum": 0.2, "atr.short_period": 14, "atr.long_period": 50, "macd.fast": 12, "macd.slow": 26, "macd.signal": 9},
+            {"psar.step": 0.02, "psar.maximum": 0.1, "atr.short_period": 14, "atr.long_period": 50, "macd.fast": 12, "macd.slow": 26, "macd.signal": 9},
+        ]
+        result = _extract_unique_indicator_params(vectors)
+        assert result["psar.step"] == {0.01, 0.02}
+        assert result["psar.maximum"] == {0.1, 0.2}
+        assert result["atr.short_period"] == {14}
+        assert result["atr.long_period"] == {50}
+
+    def test_missing_keys_handled(self) -> None:
+        """向量中缺失的参数键不会导致崩溃。"""
+        from src.optimizer import _extract_unique_indicator_params
+        vectors = [{"psar.step": 0.01}]  # 全部其他键缺失
+        result = _extract_unique_indicator_params(vectors)
+        assert result["psar.step"] == {0.01}
+        assert result["atr.short_period"] == set()

@@ -3,26 +3,26 @@
 
 # Indicator Parameters
 atr:
-  short_period: 14          # Short ATR period — used for initial stop-loss and long trailing stop
-  long_period: 50           # Long ATR period — used for take-profit calculation
-  sl_multiplier: 1.5        # Short ATR × this = stop-loss distance (e.g., 1.5x ATR)
-  tp_multiplier: 3.0        # Long ATR × this = take-profit distance
-  long_trail_multiplier: 2.0  # Short ATR × this = long position trailing stop distance
+  short_period: 14 # Short ATR period — used for initial stop-loss and long trailing stop  14
+  long_period: 50 # Long ATR period — used for take-profit calculation                    50
+  sl_multiplier: 1.5 # Short ATR × this = stop-loss distance (e.g., 1.5x ATR)              1.5
+  tp_multiplier: 3.0 # Long ATR × this = take-profit distance                                3.0
+  long_trail_multiplier: 2.0 # Short ATR × this = long position trailing stop distance            2.0
 
 psar:
-  step: 0.02                # Acceleration factor step
-  maximum: 0.2              # Maximum acceleration factor
+  step: 0.02 # Acceleration factor step                                0.02
+  maximum: 0.2 # Maximum acceleration factor                             0.2
 
 macd:
-  fast: 12                  # Fast EMA period
-  slow: 26                  # Slow EMA period
-  signal: 9                 # Signal line period
+  fast: 12 # Fast EMA period                                        12
+  slow: 26 # Slow EMA period                                        26
+  signal: 9 # Signal line period                                     9
 
 # Risk Management Parameters
 risk:
-  short_fixed_trail_points: 200   # Fixed trailing stop distance for short positions (in points, 1 point = $0.01 for XAUUSD)
-  buy_stop_offset_points: 20      # Buy Stop pending order offset above signal bar's high (in points)
-  fixed_lot_size: 0.1             # Fixed position size in lots
-  allow_hedging: false            # Whether to allow simultaneous long+short positions
-  allow_pyramiding: false         # Whether to allow adding to existing positions
-  pending_order_expiry_bars: 5    # Cancel unfilled Buy Stop orders after this many bars
+  short_fixed_trail_points: 200 # Fixed trailing stop distance for short positions (in points, 1 point = $0.01 for XAUUSD)  200
+  buy_stop_offset_points: 20 # Buy Stop pending order offset above signal bar's high (in points)  20
+  fixed_lot_size: 0.1 # Fixed position size in lots                          0.1
+  allow_hedging: false # Whether to allow simultaneous long+short positions  false
+  allow_pyramiding: false # Whether to allow adding to existing positions  false
+  pending_order_expiry_bars: 5 # Cancel unfilled Buy Stop orders after this many bars  5

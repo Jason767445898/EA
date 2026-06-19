@@ -18,7 +18,9 @@ CLI入口 — EA参数优化器。
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
+import subprocess
 import sys
 
 from src.config import load_config
@@ -124,6 +126,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """运行完整的参数优化流程。成功返回0，出错返回1。"""
     args = parse_args(argv)
+
+    # ── 0. 防休眠（macOS） ──────────────────────────────────────────────
+    _caffeinate: subprocess.Popen | None = None
+    if sys.platform == "darwin":
+        try:
+            _caffeinate = subprocess.Popen(
+                ["caffeinate", "-di"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            atexit.register(_caffeinate.terminate)
+            print("[优化器] 已启用防休眠，运行期间电脑不会息屏或睡眠", file=sys.stderr)
+        except FileNotFoundError:
+            pass
 
     # ── 1. 加载配置 ────────────────────────────────────────────────────
     print("[优化器] 正在加载配置...", file=sys.stderr)

@@ -37,6 +37,7 @@ pandas>=2.0.0
 pyyaml>=6.0
 matplotlib>=3.7.0
 pytest>=7.0.0
+optuna>=3.0.0
 ```
 
 ---
@@ -194,6 +195,58 @@ PYTHONPATH=. python src/main.py \
 
 ---
 
+## 参数优化
+
+系统内置了完整的参数优化引擎，支持在 13 维参数空间中自动搜索最优策略配置。
+
+### 快速使用
+
+```bash
+# Optuna 贝叶斯优化（推荐，约 10-15 分钟）
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
+  --start 2010-01-01 --end 2022-12-31 \
+  --algo optuna --trials 500 --jobs 4
+
+# 网格搜索 + Optuna 两阶段优化
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
+  --algo both --trials 500 --jobs 4
+```
+
+### CLI 参数
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `--algo` | `both` | 搜索算法：`grid`（网格搜索）/ `optuna`（贝叶斯优化）/ `both`（两阶段） |
+| `--fitness` | `composite` | 适应度函数：`calmar` / `sharpe` / `composite`（Calmar+Sharpe） |
+| `--trials` | 500 | Optuna 试验次数（仅 `optuna`/`both` 有效） |
+| `--jobs` | 4 | 并行 worker 进程数 |
+| `--start` | 2010-01-01 | 优化起始日期 |
+| `--end` | 2022-12-31 | 优化结束日期 |
+| `--output` | `output_optimize/` | 输出目录 |
+| `--study-name` | `gold_ea_optimize` | Optuna 研究名称（用于断点续跑） |
+| `--no-resume` | 否 | 不恢复之前的 Optuna 研究 |
+
+### 输出文件
+
+| 文件 | 说明 |
+|------|------|
+| `output_optimize/grid_checkpoint.csv` | 网格搜索断点文件（用于中断恢复） |
+| `output_optimize/grid_top20.csv` | 网格搜索 Top 20 参数组合 |
+| `output_optimize/optuna_top20.csv` | Optuna Top 20 参数组合 |
+| `output_optimize/best_overall.csv` | 全局最优参数 |
+| `output_optimize/optimize.db` | Optuna SQLite 持久化数据库 |
+
+### 特性
+
+- **13 维参数空间**：3 个层级（高/中/低影响力），参数精度控制在 ≤2 位小数，防过拟合
+- **两阶段搜索**：Tier 1 粗粒度网格搜索（~80K 组合）→ Optuna TPE 贝叶斯精炼
+- **复合适应度**：Calmar 比率 + Sharpe 比率，含交易数/盈亏比/回撤惩罚门控
+- **断点续跑**：网格搜索 CSV checkpoint + Optuna SQLite 持久化，中断后自动恢复
+- **实时进度**：网格搜索每 100 组合显示进度 + ETA，Optuna 每 10 试验显示进度
+- **防休眠**：macOS 自动启用 `caffeinate -di`，运行期间电脑不息屏不睡眠
+
+---
+
 ## 项目结构
 
 ```
@@ -210,7 +263,9 @@ EA/
 │   ├── indicators.py            # PSAR、MACD、ATR 指标计算
 │   ├── strategy.py              # 非对称入场信号与移动止损计算
 │   ├── backtest.py              # 逐 K 线回测引擎（含挂单机制）
-│   └── reporting.py             # 统计摘要、CSV 导出、权益曲线图
+│   ├── reporting.py             # 统计摘要、CSV 导出、权益曲线图
+│   ├── optimizer.py             # 参数优化引擎
+│   └── optimize_cli.py          # 优化器 CLI 入口
 ├── tests/
 │   ├── __init__.py              # 测试包初始化
 │   ├── test_backtest.py         # 回测引擎单元测试
@@ -219,6 +274,7 @@ EA/
 │   ├── test_indicators.py       # 指标计算测试
 │   ├── test_strategy.py         # 策略信号测试
 │   ├── test_reporting.py        # 报表生成测试
+│   ├── test_optimizer.py        # 优化器测试（45 个）
 │   └── test_integration.py      # 端到端集成测试
 ├── output/                      # 回测输出根目录
 │   └── YYYYMMDD_HHMM/           # 每次运行的时间戳子目录
@@ -239,7 +295,7 @@ EA/
 
 ### 运行测试
 
-项目包含 143 个单元测试和集成测试，覆盖所有模块：
+项目包含 205 个单元测试和集成测试，覆盖所有模块：
 
 ```bash
 # 运行全部测试

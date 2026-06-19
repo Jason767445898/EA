@@ -2,13 +2,14 @@
 
 ## What this is
 
-A fully implemented XAUUSD (Gold) H1 backtest system: pure Python, zero framework dependencies, bar-by-bar simulation with asymmetric long/short triggers. The repo contains:
+一个完全实现的 XAUUSD（黄金）H1 回测系统和参数优化器：纯 Python、零框架依赖、逐根 K 线仿真，采用非对称做多/做空触发器，内置 Optuna 贝叶斯超参数优化。仓库包含：
 
-- `src/` — Backtest engine: CLI entry → data loading → indicators → signals → backtest → reporting
+- `src/` — 回测引擎 + 参数优化器（CLI 入口 → 数据加载 → 指标 → 信号 → 回测 → 优化 → 报告）
 - `config/default.yaml` — 33 configurable parameters with sensible defaults
-- `tests/` — 143 unit + integration tests, zero failures
+- `tests/` — 205 个单元 + 集成测试，零失败
 - `data/XAUUSD_H1_data.csv` — ~125K rows of H1 OHLCV from 2004–2026 for backtesting
 - `非对称双驱黄金EA.md` — Original strategy spec (Chinese)
+- `tests/test_optimizer.py` — 45 个优化器单元 + 集成测试
 
 ## Data format
 
@@ -30,6 +31,8 @@ A fully implemented XAUUSD (Gold) H1 backtest system: pure Python, zero framewor
 
 - **Platform**: Python ≥ 3.9 with NumPy, Pandas, PyYAML, Matplotlib
 - **Entry point**: `python src/main.py --config config/default.yaml --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2025-12-31 --output output/`
+- **优化器入口点**：`python src/optimize_cli.py --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2022-12-31 --algo optuna --trials 500 --jobs 4`
+- **优化器测试**：`python -m pytest tests/test_optimizer.py -v`
 - **Run tests**: `python -m pytest tests/ -v`
 - **Set PYTHONPATH**: `PYTHONPATH=. python src/main.py ...` or equivalent
 - The spec doc (`非对称双驱黄金EA.md`) is the **authoritative requirements source**. Do not make up the unknown parameters; treat them as configuration variables to expose in `config/default.yaml`.
@@ -39,6 +42,6 @@ A fully implemented XAUUSD (Gold) H1 backtest system: pure Python, zero framewor
 ## Tooling
 
 - **Test runner**: pytest (configured via `pyproject.toml`)
-- **Dependencies**: Listed in `requirements.txt`
+- **Dependencies**: numpy, pandas, pyyaml, matplotlib, pytest, optuna（贝叶斯优化）
 - No linter, formatter, or CI configured. Set up whatever additional tooling you need.
 - No git history. Initialize git and commit as needed.

@@ -1443,15 +1443,18 @@ def run_optuna_study(
     def _progress_callback(study: optuna.Study, trial: optuna.Trial) -> None:
         """每10次试验向stderr报告进度。"""
         if verbose and trial.number % 10 == 0:
-            best_val = study.best_value
+            completed = trial.number + 1  # Optuna全局试验编号
+            target = _existing + n_trials
+            pct = 100 * (completed - _existing) // n_trials
             print(
-                f"[Optuna] 进度: {trial.number + 1}/{n_trials + len(study.trials) - (trial.number + 1)}, "
-                f"当前最优适应度: {best_val:.4f}",
+                f"[Optuna] 进度: {completed}/{target} (新试验 {pct}%), "
+                f"当前最优适应度: {study.best_value:.4f}",
                 file=sys.stderr,
             )
 
     # ── 4. 执行优化 ────────────────────────────────────────
     t_start = time.perf_counter()
+    _existing = len(study.trials)  # 断点续跑前已有试验数
 
     try:
         study.optimize(

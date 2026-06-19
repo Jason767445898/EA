@@ -1,17 +1,17 @@
 """
-Tests for the asymmetric strategy signal generation module.
+非对称策略信号生成模块的测试。
 
-Covers: long/short entry signals, SL/TP calculation, trailing stops,
-warmup behaviour, and edge cases.
+覆盖范围：多/空入场信号、止损/止盈计算、追踪止损、
+预热行为及边界情况。
 
-TDD Approach: Write tests first (RED), then implement (GREEN).
+TDD方法：先写测试（RED），再实现（GREEN）。
 """
 
 import numpy as np
 import pytest
 
-# ── imports from the module under test ────────────────────────────────────
-# These will fail until src/strategy.py is implemented (expected RED phase).
+# ── 从被测模块导入 ─────────────────────────────────────────────────────────
+# 在src/strategy.py实现之前这些导入会失败（RED阶段预期行为）。
 from src.strategy import (  # noqa: E402
     Signal,
     generate_signals,
@@ -22,11 +22,11 @@ from src.config import DEFAULT_CONFIG
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Helpers
+# 辅助函数
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _make_cfg(**overrides) -> dict:
-    """Return a shallow-copy of DEFAULT_CONFIG with optional overrides."""
+    """返回DEFAULT_CONFIG的浅拷贝，可带可选覆盖参数。"""
     import copy
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     for k, v in overrides.items():
@@ -38,27 +38,27 @@ def _make_cfg(**overrides) -> dict:
 
 
 def _fake_bars(n: int, base: float = 100.0) -> dict:
-    """Create flat-ish OHLC arrays of length *n* with tiny noise."""
+    """创建长度为*n*的扁平OHLC数组，带微小噪声。"""
     rng = np.random.default_rng(42)
     high = np.full(n, base, dtype=np.float64) + rng.uniform(0.5, 1.5, n)
     low = np.full(n, base, dtype=np.float64) - rng.uniform(0.5, 1.5, n)
     close = np.full(n, base, dtype=np.float64) + rng.uniform(-0.3, 0.3, n)
-    # Ensure high >= close >= low
+    # 确保最高价 >= 收盘价 >= 最低价
     high = np.maximum(high, close + 0.1)
     low = np.minimum(low, close - 0.1)
     return {"high": high, "low": low, "close": close}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Signal dataclass structure
+# Signal数据类结构
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestSignalStructure:
-    """Verify Signal dataclass has the required fields and types."""
+    """验证Signal数据类具有必要的字段和类型。"""
 
     def test_signal_has_all_required_fields(self) -> None:
-        """Signal must expose: type, bar_index, entry_type, entry_price,
-        sl_price, tp_price."""
+        """Signal必须包含：type、bar_index、entry_type、entry_price、
+        sl_price、tp_price。"""
         s = Signal(
             type="long",
             bar_index=10,
@@ -88,19 +88,18 @@ class TestSignalStructure:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Long Entry Signal Tests
+# 多头入场信号测试
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestLongSignalPsarCrossAboveHigh:
-    """Long entry: PSAR at bar i crosses above prior bar (i-1) high."""
+    """多头入场：第i根K线的PSAR向上穿越前一根K线(i-1)的最高价。"""
 
     def test_long_signal_psar_cross_above_high(self) -> None:
-        """PSAR crosses above prior high at bar 4 → one long BuyStop signal
-        generated at bar 4."""
+        """PSAR在第4根K线向上穿越前高→在第4根K线产生一个多头BuyStop信号。"""
         cfg = _make_cfg()
         n = 10
 
-        # Price series: mild uptrend
+        # 价格序列：温和上涨趋势
         high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
                          105.0, 106.0, 107.0, 108.0, 109.0], dtype=np.float64)
         low = np.array([99.0, 100.0, 101.0, 102.0, 103.0,
@@ -108,11 +107,11 @@ class TestLongSignalPsarCrossAboveHigh:
         close = np.array([99.5, 100.5, 101.5, 102.5, 103.5,
                           104.5, 105.5, 106.5, 107.5, 108.5], dtype=np.float64)
 
-        # PSAR: stays below until bar 4, then crosses above high[3]
+        # PSAR：在第4根K线之前保持低位，然后上穿high[3]
         # - psar[3] = 101.5  → <= high[2]=102  ✓
-        # - psar[4] = 103.5  → >  high[3]=103  ✓ → CROSS!
-        # - psar[5] = 105.5  → >  high[4]=104, but psar[4]=103.5 > high[3]=103
-        #   → no cross (second condition fails)
+        # - psar[4] = 103.5  → >  high[3]=103  ✓ → 穿越！
+        # - psar[5] = 105.5  → >  high[4]=104, 但psar[4]=103.5 > high[3]=103
+        #   → 不穿越（第二个条件不成立）
         psar = np.array([np.nan, np.nan, 100.0, 101.5, 103.5, 105.5,
                          107.5, 106.0, 105.0, 104.0], dtype=np.float64)
 
@@ -128,12 +127,12 @@ class TestLongSignalPsarCrossAboveHigh:
         assert s.type == "long"
         assert s.bar_index == 4
         assert s.entry_type == "buy_stop"
-        # BST price = high[4] + buy_stop_offset_points × 0.01
+        # BST价格 = high[4] + buy_stop_offset_points × 0.01
         offset_dollar = cfg["risk"]["buy_stop_offset_points"] * 0.01
         assert s.entry_price == pytest.approx(high[4] + offset_dollar)
 
     def test_long_no_signal_psar_below_high(self) -> None:
-        """PSAR stays below prior high → no long signal generated."""
+        """PSAR保持在前高下方→不产生多头信号。"""
         cfg = _make_cfg()
         n = 8
 
@@ -141,7 +140,7 @@ class TestLongSignalPsarCrossAboveHigh:
         low = high - 1.0
         close = high - 0.5
 
-        # PSAR always below prior high
+        # PSAR始终低于前高
         psar = np.array([95.0, 96.0, 97.0, 98.0, 99.0, 100.0, 101.0, 102.0],
                         dtype=np.float64)
 
@@ -157,8 +156,8 @@ class TestLongSignalPsarCrossAboveHigh:
         )
 
     def test_long_no_signal_psar_already_above(self) -> None:
-        """PSAR above prior high for multiple bars → only first cross counts;
-        no additional long signals after the initial cross."""
+        """PSAR连续多根K线高于前高→只有首次穿越有效；
+        首次穿越后不再产生额外多头信号。"""
         cfg = _make_cfg()
         n = 8
 
@@ -169,9 +168,9 @@ class TestLongSignalPsarCrossAboveHigh:
         close = np.array([99.5, 100.5, 101.5, 102.5, 103.5,
                           104.5, 105.5, 106.5], dtype=np.float64)
 
-        # psar crosses at bar 3 (psar[3] > high[2], psar[2] <= high[1])
-        # After that, psar stays above — condition 2 (psar[i-1] <= high[i-2])
-        # will be false, so no more signals.
+        # psar在第3根K线穿越（psar[3] > high[2], psar[2] <= high[1]）
+        # 此后psar保持在上方——条件2（psar[i-1] <= high[i-2]）
+        # 将为假，因此不再产生信号。
         psar = np.array([np.nan, np.nan, 100.0, 103.5, 105.0, 106.0, 107.0,
                          108.0], dtype=np.float64)
 
@@ -183,14 +182,14 @@ class TestLongSignalPsarCrossAboveHigh:
                                    atr_short, atr_long, cfg)
         long_signals = [s for s in signals if s.type == "long"]
 
-        # Should have exactly 1 long signal (the first cross), not multiple
+        # 应恰好有1个多头信号（首次穿越），不是多个
         assert len(long_signals) == 1, (
             f"Expected 1 long signal, got {len(long_signals)}"
         )
         assert long_signals[0].bar_index == 3
 
     def test_long_buy_stop_price_correct(self) -> None:
-        """Buy Stop price = signal_bar_high + buy_stop_offset_points × 0.01."""
+        """Buy Stop价格 = 信号K线最高价 + buy_stop_offset_points × 0.01。"""
         cfg = _make_cfg(risk={"buy_stop_offset_points": 35})
 
         n = 6
@@ -199,7 +198,7 @@ class TestLongSignalPsarCrossAboveHigh:
         low = high - 1.0
         close = high - 0.5
 
-        # Cross at bar 4: psar[4] > high[3] && psar[3] <= high[2]
+        # 在第4根K线穿越：psar[4] > high[3] && psar[3] <= high[2]
         psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
                         dtype=np.float64)
         macd_hist = np.zeros(n, dtype=np.float64)
@@ -216,25 +215,24 @@ class TestLongSignalPsarCrossAboveHigh:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Short Entry Signal Tests
+# 空头入场信号测试
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestShortSignalMacdHistogramCrossBelowZero:
-    """Short entry: MACD histogram crosses below zero."""
+    """空头入场：MACD柱状图下穿零轴。"""
 
     def test_short_signal_histogram_cross_below_zero(self) -> None:
-        """Histogram at bar i-1 >= 0 and at bar i < 0 → one short market
-        signal at bar i."""
+        """第i-1根K线的柱状图>=0且第i根K线<0→在第i根K线产生一个空头市价单信号。"""
         cfg = _make_cfg()
         n = 10
         bars = _fake_bars(n, base=100.0)
         high, low, close = bars["high"], bars["low"], bars["close"]
 
-        # Histogram: positive then crosses below zero at bar 5
+        # 柱状图：正值然后第5根K线下穿零轴
         macd_hist = np.array([0.5, 0.3, 0.1, 0.05, 0.01, -0.1,
                               -0.3, -0.5, -0.4, -0.6], dtype=np.float64)
 
-        # PSAR stays below (no long trigger)
+        # PSAR保持低位（不会触发多头）
         psar = np.full(n, 50.0, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
@@ -251,7 +249,7 @@ class TestShortSignalMacdHistogramCrossBelowZero:
         assert s.entry_type == "market"
 
     def test_short_no_signal_histogram_stays_positive(self) -> None:
-        """Histogram always >= 0 → no short signal."""
+        """柱状图始终>=0→不产生空头信号。"""
         cfg = _make_cfg()
         n = 10
         bars = _fake_bars(n, base=100.0)
@@ -269,14 +267,14 @@ class TestShortSignalMacdHistogramCrossBelowZero:
         assert len(short_signals) == 0
 
     def test_short_no_signal_histogram_stays_negative(self) -> None:
-        """Histogram already negative for multiple bars → only first cross
-        counts; no new signals after the initial cross."""
+        """柱状图已连续多根K线为负→只有首次穿越有效；
+        首次穿越后不再产生新信号。"""
         cfg = _make_cfg()
         n = 10
         bars = _fake_bars(n, base=100.0)
         high, low, close = bars["high"], bars["low"], bars["close"]
 
-        # Crosses below zero at bar 3, stays negative thereafter
+        # 在第3根K线下穿零轴，之后保持负值
         macd_hist = np.array([0.5, 0.1, 0.0, -0.2, -0.4,
                               -0.3, -0.5, -0.2, -0.1, -0.3], dtype=np.float64)
         psar = np.full(n, 50.0, dtype=np.float64)
@@ -292,7 +290,7 @@ class TestShortSignalMacdHistogramCrossBelowZero:
         assert short_signals[0].bar_index == 3
 
     def test_short_entry_type_is_market(self) -> None:
-        """Short signal entry_type must be 'market' (not pending order)."""
+        """空头信号的entry_type必须为'market'（非挂单）。"""
         cfg = _make_cfg()
         n = 8
         bars = _fake_bars(n, base=100.0)
@@ -309,26 +307,26 @@ class TestShortSignalMacdHistogramCrossBelowZero:
         short_signals = [s for s in signals if s.type == "short"]
         assert len(short_signals) == 1
         assert short_signals[0].entry_type == "market"
-        # Entry price for market = close[signal_bar] (proxy for next bar open)
+        # 市价单入场价格 = close[信号K线]（作为下一根K线开盘价的代理）
         assert short_signals[0].entry_price == pytest.approx(close[3])
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# SL / TP Calculation Tests
+# 止损/止盈计算测试
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestStopLossTakeProfit:
-    """Verify initial SL and TP are computed from the correct ATR values."""
+    """验证初始止损和止盈从正确的ATR值计算得出。"""
 
     def test_long_initial_sl_correct(self) -> None:
-        """Long SL = entry_price - (short_ATR × sl_multiplier)."""
+        """多头止损 = 入场价 - (短期ATR × sl_multiplier)。"""
         cfg = _make_cfg(atr={"sl_multiplier": 2.0})
         n = 10
         high = np.arange(100, 110, dtype=np.float64)
         low = high - 1.0
         close = high - 0.5
 
-        # Cross at bar 5
+        # 在第5根K线穿越
         psar = np.array([90.0, 91.0, 92.0, 93.0, 94.0, 95.0,
                          105.5, 107.0, 108.0, 109.0], dtype=np.float64)
         macd_hist = np.zeros(n, dtype=np.float64)
@@ -342,14 +340,14 @@ class TestStopLossTakeProfit:
         assert len(long_signals) == 1, f"Expected 1 long, got {len(long_signals)}"
 
         s = long_signals[0]
-        # entry_price = high[signal_bar] + offset
+        # 入场价 = high[信号K线] + 偏移量
         expected_entry = high[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
-        # SL = entry_price - atr_short[signal_bar] * sl_multiplier
+        # 止损 = 入场价 - atr_short[信号K线] * sl_multiplier
         expected_sl = expected_entry - atr_short[s.bar_index] * 2.0
         assert s.sl_price == pytest.approx(expected_sl)
 
     def test_short_initial_sl_correct(self) -> None:
-        """Short SL = entry_price + (short_ATR × sl_multiplier)."""
+        """空头止损 = 入场价 + (短期ATR × sl_multiplier)。"""
         cfg = _make_cfg(atr={"sl_multiplier": 1.5})
         n = 10
         bars = _fake_bars(n, base=100.0)
@@ -373,15 +371,15 @@ class TestStopLossTakeProfit:
         assert s.sl_price == pytest.approx(expected_sl)
 
     def test_long_tp_correct(self) -> None:
-        """Long TP = entry_price + (long_ATR × tp_multiplier)."""
+        """多头止盈 = 入场价 + (长期ATR × tp_multiplier)。"""
         cfg = _make_cfg(atr={"tp_multiplier": 4.0})
         n = 8
         high = np.arange(100, 108, dtype=np.float64)
         low = high - 1.0
         close = high - 0.5
 
-        # psar crosses above prior high at bar 5:
-        # psar[5]=105.5 > high[4]=104  AND  psar[4]=99.0 <= high[3]=103
+        # psar在第5根K线上穿前高：
+        # psar[5]=105.5 > high[4]=104  且  psar[4]=99.0 <= high[3]=103
         psar = np.array([95.0, 96.0, 97.0, 98.0, 99.0, 105.5,
                          106.0, 107.0], dtype=np.float64)
         macd_hist = np.zeros(n, dtype=np.float64)
@@ -401,7 +399,7 @@ class TestStopLossTakeProfit:
         assert s.tp_price == pytest.approx(expected_tp)
 
     def test_short_tp_correct(self) -> None:
-        """Short TP = entry_price - (long_ATR × tp_multiplier)."""
+        """空头止盈 = 入场价 - (长期ATR × tp_multiplier)。"""
         cfg = _make_cfg(atr={"tp_multiplier": 2.5})
         n = 10
         bars = _fake_bars(n, base=100.0)
@@ -426,164 +424,163 @@ class TestStopLossTakeProfit:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Trailing Stop Tests — Long (ATR-based)
+# 追踪止损测试——多头（基于ATR）
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestLongTrailingStop:
-    """Long trailing stop: ATR-based, only moves UP, never widens."""
+    """多头追踪止损：基于ATR，仅向上移动，永不扩大。"""
 
     def test_long_trailing_moves_up(self) -> None:
-        """Rising prices → long trailing SL moves UP with the price."""
+        """价格上涨→多头追踪止损随价格上移。"""
         cfg = _make_cfg(atr={"long_trail_multiplier": 2.0})
 
-        # Position 1: SL at 100.0
+        # 持仓1：止损在100.0
         sl = 100.0
 
-        # Price rises: low=105, ATR=2 → new_sl = 105 - 4 = 101 > 100 ✓
+        # 价格上涨：最低价=105, ATR=2 → 新止损 = 105 - 4 = 101 > 100 ✓
         sl = calc_long_trailing_stop(105.0, 2.0, sl, cfg)
         assert sl == pytest.approx(101.0)
 
-        # Price rises more: low=110, ATR=2 → new_sl = 110 - 4 = 106 > 101 ✓
+        # 价格继续上涨：最低价=110, ATR=2 → 新止损 = 110 - 4 = 106 > 101 ✓
         sl = calc_long_trailing_stop(110.0, 2.0, sl, cfg)
         assert sl == pytest.approx(106.0)
 
     def test_long_trailing_never_moves_down(self) -> None:
-        """Falling prices → long trailing SL does NOT move down (widen)."""
+        """价格下跌→多头追踪止损不向下移动（不扩大）。"""
         cfg = _make_cfg(atr={"long_trail_multiplier": 2.0})
 
-        # SL is already tightened to 106.0
+        # 止损已收紧到106.0
         sl = 106.0
 
-        # Price drops: low=103, ATR=2 → new_sl = 103 - 4 = 99 < 106 → stays
+        # 价格下跌：最低价=103, ATR=2 → 新止损 = 103 - 4 = 99 < 106 → 保持
         sl = calc_long_trailing_stop(103.0, 2.0, sl, cfg)
         assert sl == pytest.approx(106.0)
 
     def test_long_trailing_distance_correct(self) -> None:
-        """Long trailing SL = current_low - (short_ATR × long_trail_multiplier),
-        clamped to never go below previous SL."""
+        """多头追踪止损 = 当前最低价 - (短期ATR × long_trail_multiplier)，
+        限制为永不低于前次止损。"""
         cfg = _make_cfg(atr={"long_trail_multiplier": 3.0})
 
-        # current_low=200, ATR=5 → raw = 200 - 15 = 185
+        # 当前最低价=200, ATR=5 → 原始值 = 200 - 15 = 185
         sl = calc_long_trailing_stop(200.0, 5.0, 180.0, cfg)
         assert sl == pytest.approx(185.0)
 
-        # current_low=195, same ATR → raw = 195 - 15 = 180, but prev is 185
+        # 当前最低价=195, 相同ATR → 原始值 = 195 - 15 = 180, 但前值是185
         sl = calc_long_trailing_stop(195.0, 5.0, sl, cfg)
         assert sl == pytest.approx(185.0)
 
     def test_trailing_never_widens_long(self) -> None:
-        """After SL tightens, unfavorable price does NOT widen SL."""
+        """止损收紧后，不利价格不扩大止损。"""
         cfg = _make_cfg(atr={"long_trail_multiplier": 2.0})
         sl = 110.0
-        # Unfavorable move (price drops sharply)
+        # 不利变动（价格急剧下跌）
         sl = calc_long_trailing_stop(90.0, 2.0, sl, cfg)
-        # raw = 90 - 4 = 86 < 110, so stays at 110
+        # 原始值 = 90 - 4 = 86 < 110, 所以保持在110
         assert sl == pytest.approx(110.0)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Trailing Stop Tests — Short (fixed-point)
+# 追踪止损测试——空头（固定点数）
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestShortTrailingStop:
-    """Short trailing stop: fixed-point, only moves DOWN, never widens."""
+    """空头追踪止损：固定点数，仅向下移动，永不扩大。"""
 
     def test_short_trailing_moves_down(self) -> None:
-        """Falling prices → short trailing SL moves DOWN."""
+        """价格下跌→空头追踪止损下移。"""
         cfg = _make_cfg(risk={"short_fixed_trail_points": 200})
-        # 200 points × 0.01 = $2.00 trailing distance
+        # 200点 × 0.01 = 2.00美元追踪距离
 
         sl = 155.0
-        # Price falls: high=150 → new_sl = 150 + 2.00 = 152.00 < 155 ✓
+        # 价格下跌：最高价=150 → 新止损 = 150 + 2.00 = 152.00 < 155 ✓
         sl = calc_short_trailing_stop(150.0, sl, cfg)
         assert sl == pytest.approx(152.00)
 
-        # Price falls more: high=145 → new_sl = 145 + 2.00 = 147.00 < 152 ✓
+        # 价格继续下跌：最高价=145 → 新止损 = 145 + 2.00 = 147.00 < 152 ✓
         sl = calc_short_trailing_stop(145.0, sl, cfg)
         assert sl == pytest.approx(147.00)
 
     def test_short_trailing_never_moves_up(self) -> None:
-        """Rising prices → short trailing SL does NOT move UP (widen)."""
+        """价格上涨→空头追踪止损不向上移动（不扩大）。"""
         cfg = _make_cfg(risk={"short_fixed_trail_points": 200})
 
         sl = 147.0
-        # Price rises (unfavorable for short): high=155
-        # new_sl = 155 + 2.00 = 157.00 > 147 → stays at 147
+        # 价格上涨（对空头不利）：最高价=155
+        # 新止损 = 155 + 2.00 = 157.00 > 147 → 保持在147
         sl = calc_short_trailing_stop(155.0, sl, cfg)
         assert sl == pytest.approx(147.0)
 
     def test_short_trailing_distance_correct(self) -> None:
-        """Short trailing SL = current_high + short_fixed_trail_points × 0.01."""
+        """空头追踪止损 = 当前最高价 + short_fixed_trail_points × 0.01。"""
         cfg = _make_cfg(risk={"short_fixed_trail_points": 150})
         expected_dist = 150 * 0.01  # 1.50
 
-        # current_high=200, SL tightening from 205
+        # 当前最高价=200, 止损从205收紧
         sl = calc_short_trailing_stop(200.0, 205.0, cfg)
         assert sl == pytest.approx(200.0 + expected_dist)
 
-        # Less favorable: high rises, don't widen
+        # 更不利：最高价上涨，不扩大
         sl = calc_short_trailing_stop(210.0, sl, cfg)
         assert sl == pytest.approx(200.0 + expected_dist)
 
     def test_trailing_never_widens_short(self) -> None:
-        """After SL tightens, unfavorable price does NOT widen SL."""
+        """止损收紧后，不利价格不扩大止损。"""
         cfg = _make_cfg(risk={"short_fixed_trail_points": 200})
         sl = 152.0
-        # Price rises against position
+        # 价格朝不利方向上涨
         sl = calc_short_trailing_stop(160.0, sl, cfg)
-        # raw = 160 + 2 = 162 > 152, so stays at 152
+        # 原始值 = 160 + 2 = 162 > 152, 所以保持在152
         assert sl == pytest.approx(152.0)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Edge Cases
+# 边界情况
 # ═══════════════════════════════════════════════════════════════════════════
 
 class TestWarmupNoSignals:
-    """Ensure no signals are generated during the warmup period where
-    indicators are NaN."""
+    """确保在指标为NaN的预热期间不生成信号。"""
 
     def test_no_signal_when_atr_is_nan(self) -> None:
-        """When ATR values are NaN at the trigger bar, no signal is emitted."""
+        """当触发K线的ATR值为NaN时，不发出信号。"""
         cfg = _make_cfg()
         n = 20
         high = np.arange(100, 120, dtype=np.float64)
         low = high - 1.0
         close = high - 0.5
 
-        # PSAR crosses above prior high at bar 5
+        # PSAR在第5根K线上穿前高
         psar = np.array([90.0, 91.0, 92.0, 93.0, 100.5, 102.0,
                          103.0, 104.0, 105.0, 106.0,
                          107.0, 108.0, 109.0, 110.0, 111.0,
                          112.0, 113.0, 114.0, 115.0, 116.0], dtype=np.float64)
         macd_hist = np.zeros(n, dtype=np.float64)
 
-        # ATR short has NaN at bar 5 (only bars >= 14 are valid for period=14)
+        # 短期ATR在第5根K线为NaN（周期=14时仅K线>=14有效）
         atr_short = np.full(n, np.nan, dtype=np.float64)
-        atr_short[14:] = 2.0  # valid from bar 14 onward
+        atr_short[14:] = 2.0  # 从第14根K线起有效
         atr_long = np.full(n, np.nan, dtype=np.float64)
         atr_long[14:] = 5.0
 
         signals = generate_signals(high, low, close, psar, macd_hist,
                                    atr_short, atr_long, cfg)
-        # Bar 5 has NaN atr → no signal
+        # 第5根K线的ATR为NaN→无信号
         long_at_5 = [s for s in signals if s.type == "long" and s.bar_index <= 13]
         assert len(long_at_5) == 0, (
             f"Signals should not be generated when ATR is NaN"
         )
 
     def test_signals_generated_after_warmup(self) -> None:
-        """After the warmup period, valid cross conditions DO generate signals."""
+        """预热期后，有效的穿越条件确实生成信号。"""
         cfg = _make_cfg()
         n = 20
         high = np.arange(100, 120, dtype=np.float64)
         low = high - 1.0
         close = high - 0.5
 
-        # PSAR crosses at bar 16
+        # PSAR在第16根K线穿越
         psar = np.full(n, 50.0, dtype=np.float64)
         psar[15] = 113.0  # <= high[14]=114 ✓
-        psar[16] = 116.0  # > high[15]=115 ✓ → cross at bar 16
+        psar[16] = 116.0  # > high[15]=115 ✓ → 在第16根K线穿越
 
         macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
@@ -599,18 +596,18 @@ class TestWarmupNoSignals:
 
 
 class TestPointToDollarConversion:
-    """Verify that point values are correctly converted to dollars (× 0.01)."""
+    """验证点数是否正确转换为美元（× 0.01）。"""
 
     def test_buy_stop_offset_in_dollars(self) -> None:
-        """Offset is specified in points; internal price must be in dollars."""
+        """偏移量以点数指定；内部价格必须为美元。"""
         cfg = _make_cfg(risk={"buy_stop_offset_points": 50})
         n = 10
         high = np.arange(100, 110, dtype=np.float64)
         low = high - 1.0
         close = high - 0.5
 
-        # psar crosses at bar 6: psar[6]=106.5 > high[5]=105
-        # AND psar[5]=93.0 <= high[4]=104
+        # psar在第6根K线穿越：psar[6]=106.5 > high[5]=105
+        # 且 psar[5]=93.0 <= high[4]=104
         psar = np.array([90.0, 91.0, 92.0, 93.0, 93.0,
                          93.0, 106.5, 107.0, 108.0, 109.0], dtype=np.float64)
         macd_hist = np.zeros(n, dtype=np.float64)
@@ -624,30 +621,30 @@ class TestPointToDollarConversion:
 
         s = long_signals[0]
         assert s.bar_index == 6, f"Expected signal at bar 6, got {s.bar_index}"
-        # 50 points × $0.01 = $0.50 offset
+        # 50点 × 0.01美元 = 0.50美元偏移量
         assert s.entry_price == pytest.approx(high[s.bar_index] + 0.50)
 
     def test_short_trailing_points_to_dollars(self) -> None:
-        """Fixed trail points convert to dollars: 200 pts → $2.00."""
+        """固定追踪点数转换为美元：200点→2.00美元。"""
         cfg = _make_cfg(risk={"short_fixed_trail_points": 200})
-        # 200 × 0.01 = $2.00
+        # 200 × 0.01 = 2.00美元
         sl = calc_short_trailing_stop(100.0, 105.0, cfg)
         assert sl == pytest.approx(102.00)
 
 
 class TestAsymmetryPreserved:
-    """The long and short logic must remain intentionally asymmetric."""
+    """多空逻辑必须保持有意的不对称性。"""
 
     def test_long_entry_is_buy_stop(self) -> None:
-        """Long entries are always pending Buy Stop orders."""
+        """多头入场始终为挂单Buy Stop订单。"""
         cfg = _make_cfg()
         n = 8
         high = np.arange(100, 108, dtype=np.float64)
         low = high - 1.0
         close = high - 0.5
 
-        # psar crosses at bar 4: psar[4]=104.5 > high[3]=103
-        # AND psar[3]=97.0 <= high[2]=102
+        # psar在第4根K线穿越：psar[4]=104.5 > high[3]=103
+        # 且 psar[3]=97.0 <= high[2]=102
         psar = np.array([95.0, 96.0, 97.0, 97.0, 104.5,
                          105.0, 106.0, 107.0], dtype=np.float64)
         macd_hist = np.zeros(n, dtype=np.float64)
@@ -664,7 +661,7 @@ class TestAsymmetryPreserved:
             )
 
     def test_short_entry_is_market(self) -> None:
-        """Short entries are always market execution."""
+        """空头入场始终为市价执行。"""
         cfg = _make_cfg()
         n = 10
         bars = _fake_bars(n, base=100.0)
@@ -685,30 +682,29 @@ class TestAsymmetryPreserved:
             )
 
     def test_long_trailing_is_atr_based(self) -> None:
-        """Long trailing uses ATR; short trailing uses fixed points.
-        Verify by checking that long_trail_multiplier affects long but
-        short_fixed_trail_points does not."""
+        """多头追踪使用ATR；空头追踪使用固定点数。
+        通过验证long_trail_multiplier影响多头但
+        short_fixed_trail_points不影响多头来确认。"""
         cfg = _make_cfg(atr={"long_trail_multiplier": 5.0},
                         risk={"short_fixed_trail_points": 999})
-        # Long: uses atr * multiplier
+        # 多头：使用 atr * 乘数
         sl = calc_long_trailing_stop(100.0, 2.0, 90.0, cfg)
         assert sl == pytest.approx(100.0 - 2.0 * 5.0)
 
     def test_short_trailing_is_fixed_points(self) -> None:
-        """Short trailing uses only fixed trail points, not ATR."""
+        """空头追踪仅使用固定追踪点数，不使用ATR。"""
         cfg = _make_cfg(risk={"short_fixed_trail_points": 300})
-        # short_fixed_trail_points=300 → $3.00
+        # short_fixed_trail_points=300 → 3.00美元
         sl = calc_short_trailing_stop(100.0, 110.0, cfg)
         assert sl == pytest.approx(103.00)
 
 
 class TestNoLookahead:
-    """Signals must not use future data — only up to the signal bar index."""
+    """信号不得使用未来数据——仅使用到信号K线索引为止的数据。"""
 
     def test_signal_uses_only_current_and_past(self) -> None:
-        """Entry price, SL, TP all use data at or before signal bar index.
-        Verify by setting wild future values and confirming they don't
-        contaminate the signal."""
+        """入场价、止损、止盈均使用信号K线索引处或之前的数据。
+        通过设置极端未来值并确认它们不污染信号来验证。"""
         cfg = _make_cfg()
         n = 20
         high = np.arange(100, 120, dtype=np.float64)
@@ -716,14 +712,14 @@ class TestNoLookahead:
         close = high - 0.5
 
         psar = np.full(n, 50.0, dtype=np.float64)
-        psar[10] = 110.5  # > high[9]=109 ✓ and psar[9]=50 <= high[8]=108 ✓
+        psar[10] = 110.5  # > high[9]=109 ✓ 且 psar[9]=50 <= high[8]=108 ✓
 
-        # Cross at bar 10
+        # 在第10根K线穿越
         macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
 
-        # Set crazy values AFTER the signal bar — should be ignored
+        # 在信号K线之后设置极端值——应被忽略
         high[11:] = 9999.0
         atr_short[11:] = 9999.0
         atr_long[11:] = 9999.0
@@ -734,7 +730,7 @@ class TestNoLookahead:
         assert len(long_signals) >= 1
 
         s = long_signals[0]
-        # SL should use atr_short[10]=2.0, NOT 9999.0
+        # 止损应使用atr_short[10]=2.0，而非9999.0
         assert s.sl_price < 500.0, "SL should not be based on future (9999) ATR"
         assert s.tp_price < 500.0, "TP should not be based on future (9999) ATR"
         expected_sl = s.entry_price - 2.0 * cfg["atr"]["sl_multiplier"]
@@ -742,10 +738,10 @@ class TestNoLookahead:
 
 
 class TestConfigDriven:
-    """All numeric parameters must come from the config dict, not be hardcoded."""
+    """所有数值参数必须来自配置字典，而非硬编码。"""
 
     def test_sl_changes_with_config(self) -> None:
-        """Changing sl_multiplier in config changes the computed SL."""
+        """更改配置中的sl_multiplier会改变计算的止损。"""
         cfg_default = _make_cfg(atr={"sl_multiplier": 1.5})
         cfg_wide = _make_cfg(atr={"sl_multiplier": 4.0})
 
@@ -754,8 +750,8 @@ class TestConfigDriven:
         low = high - 1.0
         close = high - 0.5
 
-        # psar crosses at bar 5: psar[5]=105.5 > high[4]=104
-        # AND psar[4]=91.0 <= high[3]=103
+        # psar在第5根K线穿越：psar[5]=105.5 > high[4]=104
+        # 且 psar[4]=91.0 <= high[3]=103
         psar = np.array([90.0, 91.0, 91.0, 91.0, 91.0,
                          105.5, 106.0, 107.0], dtype=np.float64)
         macd_hist = np.zeros(n, dtype=np.float64)
@@ -772,7 +768,7 @@ class TestConfigDriven:
         assert len(long_d) >= 1
         assert len(long_w) >= 1
 
-        # Wider multiplier → wider SL distance
+        # 更大的乘数→更宽的止损距离
         sl_dist_d = long_d[0].entry_price - long_d[0].sl_price
         sl_dist_w = long_w[0].entry_price - long_w[0].sl_price
         assert sl_dist_w > sl_dist_d, (
@@ -781,7 +777,7 @@ class TestConfigDriven:
         )
 
     def test_tp_changes_with_config(self) -> None:
-        """Changing tp_multiplier in config changes the computed TP."""
+        """更改配置中的tp_multiplier会改变计算的止盈。"""
         cfg_narrow = _make_cfg(atr={"tp_multiplier": 1.0})
         cfg_wide = _make_cfg(atr={"tp_multiplier": 5.0})
 
@@ -805,7 +801,7 @@ class TestConfigDriven:
         assert len(short_n) >= 1
         assert len(short_w) >= 1
 
-        # Short TP = entry_price - long_ATR * tp_multiplier
+        # 空头止盈 = 入场价 - 长期ATR * tp_multiplier
         tp_dist_n = short_n[0].entry_price - short_n[0].tp_price
         tp_dist_w = short_w[0].entry_price - short_w[0].tp_price
         assert tp_dist_w > tp_dist_n, (

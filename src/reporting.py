@@ -1,8 +1,8 @@
 """
-Reporting module for backtest results.
+回测结果报告模块。
 
-Computes summary statistics, generates trade/equity CSVs, and plots
-equity curves.  Designed for XAUUSD H1 data — no pandas dependency.
+计算汇总统计量，生成交易/权益CSV文件，并绘制
+权益曲线。专为XAUUSD H1数据设计 — 无pandas依赖。
 """
 
 from __future__ import annotations
@@ -13,14 +13,28 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 
+# ── 配置中文字体支持 ───────────────────────────────────
+# macOS: Arial Unicode MS / PingFang HK / Heiti TC
+# Windows: SimHei / Microsoft YaHei
+# Linux: 需安装 fonts-noto-cjk 或 wqy-zenhei
+plt.rcParams["font.sans-serif"] = [
+    "Arial Unicode MS",
+    "PingFang HK",
+    "Heiti TC",
+    "SimHei",
+    "Microsoft YaHei",
+    "DejaVu Sans",
+]
+plt.rcParams["axes.unicode_minus"] = False  # 修复负号显示
+
 from src.backtest import BacktestResult, Trade
 
-# ── bar count in one calendar year for H1 data ─────────────────────────
-_BARS_PER_YEAR = 8760  # 24 h × 365 d
+# ── H1数据一个日历年的K线数 ─────────────────────────
+_BARS_PER_YEAR = 8760  # 24小时 × 365天
 
 
 # ---------------------------------------------------------------------------
-# Summary computation
+# 汇总统计计算
 # ---------------------------------------------------------------------------
 
 
@@ -28,66 +42,66 @@ def compute_summary(
     backtest_result: BacktestResult,
     initial_capital: float = 10000.0,
 ) -> dict[str, Any]:
-    """Compute summary statistics from a completed backtest.
+    """从完成的回测计算汇总统计量。
 
-    Args:
-        backtest_result: The result of a backtest run.
-        initial_capital: Starting account balance (default 10 000).
+    参数:
+        backtest_result: 回测运行的结果。
+        initial_capital: 起始账户余额（默认10000）。
 
-    Returns:
-        A dict with keys for every metric listed in the module spec.
+    返回:
+        包含模块规范中列出的每个指标的字典。
     """
     trades = backtest_result.trades
     equity_curve = backtest_result.equity_curve
     final_balance = backtest_result.final_balance
     total = len(trades)
 
-    # ── trade counts by direction ───────────────────────────────────────
+    # ── 按方向统计交易数量 ───────────────────────────────────────
     long_trades = sum(1 for t in trades if t.direction == "long")
     short_trades = sum(1 for t in trades if t.direction == "short")
 
-    # ── PnL buckets ─────────────────────────────────────────────────────
+    # ── 盈亏分类 ─────────────────────────────────────────────────────
     pnls = [t.pnl for t in trades]
     winning_pnls = [p for p in pnls if p > 0]
     losing_pnls = [p for p in pnls if p < 0]
     gross_profit = sum(winning_pnls)
     gross_loss = abs(sum(losing_pnls))  # positive number
 
-    # ── win rate ────────────────────────────────────────────────────────
+    # ── 胜率 ────────────────────────────────────────────────────────
     win_count = len(winning_pnls)
     win_rate = win_count / total if total > 0 else 0.0
 
-    # ── total return ────────────────────────────────────────────────────
+    # ── 总收益率 ────────────────────────────────────────────────────
     total_return_pct = (
         (final_balance - initial_capital) / initial_capital * 100.0
     )
 
-    # ── profit factor ───────────────────────────────────────────────────
+    # ── 盈亏比 ───────────────────────────────────────────────────
     if gross_loss == 0:
         profit_factor = float("inf") if gross_profit > 0 else 0.0
     else:
         profit_factor = gross_profit / gross_loss
 
-    # ── max drawdown ────────────────────────────────────────────────────
+    # ── 最大回撤 ────────────────────────────────────────────────────
     max_dd = max((pt["drawdown"] for pt in equity_curve), default=0.0)
     max_drawdown_pct = max_dd * 100.0
 
-    # ── average trade PnL (also equals expectancy) ──────────────────────
+    # ── 平均交易盈亏（也等于期望值） ──────────────────────
     avg_trade_pnl = sum(pnls) / total if total > 0 else 0.0
 
-    # ── average bars held ───────────────────────────────────────────────
+    # ── 平均持仓K线数 ───────────────────────────────────────────────
     if total > 0:
         avg_bars_held = sum(t.exit_bar - t.entry_bar for t in trades) / total
     else:
         avg_bars_held = 0.0
 
-    # ── expectancy (same as avg_trade_pnl per spec) ─────────────────────
+    # ── 期望值（按规范与avg_trade_pnl相同） ─────────────────────
     expectancy = avg_trade_pnl
 
-    # ── Sharpe ratio (annualized, 0 % risk-free) ────────────────────────
+    # ── 夏普比率（年化，0%无风险利率） ────────────────────────
     sharpe_ratio = _compute_sharpe(equity_curve)
 
-    # ── win / loss averages and extremes ────────────────────────────────
+    # ── 盈利/亏损的平均值与极值 ────────────────────────────────
     avg_win = sum(winning_pnls) / len(winning_pnls) if winning_pnls else 0.0
     avg_loss = sum(losing_pnls) / len(losing_pnls) if losing_pnls else 0.0
     best_trade = max(pnls) if pnls else 0.0
@@ -113,9 +127,9 @@ def compute_summary(
 
 
 def _compute_sharpe(equity_curve: list[dict]) -> float:
-    """Compute annualised Sharpe ratio from the equity curve.
+    """从权益曲线计算年化夏普比率。
 
-    Uses per-bar percentage returns and annualises by sqrt(8760).
+    使用每根K线的百分比收益率，通过sqrt(8760)进行年化。
     """
     n = len(equity_curve)
     if n < 2:
@@ -123,7 +137,7 @@ def _compute_sharpe(equity_curve: list[dict]) -> float:
 
     equities = [pt["equity"] for pt in equity_curve]
 
-    # Per-bar percentage returns
+    # 每根K线的百分比收益率
     returns = []
     for i in range(1, n):
         prev = equities[i - 1]
@@ -145,15 +159,15 @@ def _compute_sharpe(equity_curve: list[dict]) -> float:
 
 
 # ---------------------------------------------------------------------------
-# CSV generation
+# CSV生成
 # ---------------------------------------------------------------------------
 
 
 def generate_trade_csv(trades: list[Trade], filepath: str) -> None:
-    """Write a CSV with one row per trade.
+    """写入每行一笔交易的CSV文件。
 
-    Columns: ``direction,entry_time,exit_time,entry_price,exit_price,
-    entry_bar,exit_bar,pnl,exit_reason``.
+    列: ``direction,entry_time,exit_time,entry_price,exit_price,
+    entry_bar,exit_bar,pnl,exit_reason``。
     """
     with open(filepath, "w", newline="") as f:
         writer = csv.writer(f)
@@ -176,9 +190,9 @@ def generate_trade_csv(trades: list[Trade], filepath: str) -> None:
 
 
 def generate_equity_csv(equity_curve: list[dict], filepath: str) -> None:
-    """Write bar-by-bar equity data as CSV.
+    """写入逐K线权益数据CSV。
 
-    Columns: ``bar_index,equity,drawdown,position``.
+    列: ``bar_index,equity,drawdown,position``。
     """
     with open(filepath, "w", newline="") as f:
         writer = csv.writer(f)
@@ -193,19 +207,19 @@ def generate_equity_csv(equity_curve: list[dict], filepath: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Plotting
+# 绘图
 # ---------------------------------------------------------------------------
 
 
 def plot_equity(
     equity_curve: list[dict],
     filepath: str,
-    title: str = "Equity Curve",
+    title: str = "权益曲线",
 ) -> None:
-    """Save a professional equity-curve chart via matplotlib.
+    """通过matplotlib保存专业的权益曲线图。
 
-    Blue line for equity, red shaded drawdown region below.
-    Two y-axes: left for equity, right for drawdown %.
+    蓝色线为权益，下方红色阴影区域为回撤。
+    双y轴：左侧为权益，右侧为回撤百分比。
     """
     bar_indices = [pt["bar_index"] for pt in equity_curve]
     equities = [pt["equity"] for pt in equity_curve]
@@ -213,24 +227,24 @@ def plot_equity(
 
     fig, ax1 = plt.subplots(figsize=(14, 6))
 
-    # ── left y-axis: equity ────────────────────────────────────────────
+    # ── 左侧y轴：权益 ────────────────────────────────────────────
     (line,) = ax1.plot(bar_indices, equities, color="#2563eb", linewidth=1.2)
-    ax1.set_ylabel("Equity ($)", color="#2563eb", fontsize=11)
+    ax1.set_ylabel("权益 ($)", color="#2563eb", fontsize=11)
     ax1.tick_params(axis="y", labelcolor="#2563eb")
     ax1.grid(True, alpha=0.3)
 
-    # ── right y-axis: drawdown ──────────────────────────────────────────
+    # ── 右侧y轴：回撤 ──────────────────────────────────────────
     ax2 = ax1.twinx()
     ax2.fill_between(
         bar_indices, drawdowns, 0,
         color="#dc2626", alpha=0.25, step="pre",
     )
-    ax2.set_ylabel("Drawdown (%)", color="#dc2626", fontsize=11)
+    ax2.set_ylabel("回撤 (%)", color="#dc2626", fontsize=11)
     ax2.tick_params(axis="y", labelcolor="#dc2626")
 
-    # ── labels & layout ─────────────────────────────────────────────────
+    # ── 标签与布局 ─────────────────────────────────────────────────
     ax1.set_title(title, fontsize=13, fontweight="semibold", pad=12)
-    ax1.set_xlabel("Bar Index", fontsize=11)
+    ax1.set_xlabel("K线索引", fontsize=11)
 
     fig.tight_layout()
     fig.savefig(filepath, dpi=150)
@@ -238,50 +252,50 @@ def plot_equity(
 
 
 # ---------------------------------------------------------------------------
-# Terminal output
+# 终端输出
 # ---------------------------------------------------------------------------
 
 
 def print_summary(summary: dict[str, Any]) -> str:
-    """Format the summary dict for terminal output.
+    """将汇总字典格式化为终端输出。
 
-    Returns the formatted string (also prints it to stdout).
+    返回格式化后的字符串（同时打印到stdout）。
     """
     lines: list[str] = []
     lines.append("=" * 50)
-    lines.append("  BACKTEST SUMMARY")
+    lines.append("  回测摘要")
     lines.append("=" * 50)
     lines.append("")
-    lines.append(f"  Total trades:         {summary['total_trades']}")
-    lines.append(f"  Long trades:          {summary['long_trades']}")
-    lines.append(f"  Short trades:         {summary['short_trades']}")
+    lines.append(f"  总交易:               {summary['total_trades']}")
+    lines.append(f"  多头交易:             {summary['long_trades']}")
+    lines.append(f"  空头交易:             {summary['short_trades']}")
     lines.append("")
 
     wr = summary["win_rate"]
-    lines.append(f"  Win rate:             {wr:.2%}")
+    lines.append(f"  胜率:                 {wr:.2%}")
 
     tr = summary["total_return_pct"]
     sign = "+" if tr >= 0 else ""
-    lines.append(f"  Total return:         {sign}{tr:.2f}%")
+    lines.append(f"  总收益率:             {sign}{tr:.2f}%")
 
     pf = summary["profit_factor"]
     if pf == float("inf"):
         pf_str = "inf"
     else:
         pf_str = f"{pf:.2f}"
-    lines.append(f"  Profit factor:        {pf_str}")
+    lines.append(f"  盈亏比:               {pf_str}")
 
-    lines.append(f"  Max drawdown:         {summary['max_drawdown_pct']:.2f}%")
+    lines.append(f"  最大回撤:             {summary['max_drawdown_pct']:.2f}%")
     lines.append("")
-    lines.append(f"  Avg trade PnL:        ${summary['avg_trade_pnl']:.2f}")
-    lines.append(f"  Avg bars held:        {summary['avg_bars_held']:.2f}")
-    lines.append(f"  Expectancy:           ${summary['expectancy']:.2f}")
-    lines.append(f"  Sharpe ratio:         {summary['sharpe_ratio']:.2f}")
+    lines.append(f"  平均交易盈亏:         ${summary['avg_trade_pnl']:.2f}")
+    lines.append(f"  平均持仓K线数:        {summary['avg_bars_held']:.2f}")
+    lines.append(f"  期望值:               ${summary['expectancy']:.2f}")
+    lines.append(f"  夏普比率:             {summary['sharpe_ratio']:.2f}")
     lines.append("")
-    lines.append(f"  Avg win:              ${summary['avg_win']:.2f}")
-    lines.append(f"  Avg loss:             ${summary['avg_loss']:.2f}")
-    lines.append(f"  Best trade:           ${summary['best_trade']:.2f}")
-    lines.append(f"  Worst trade:          ${summary['worst_trade']:.2f}")
+    lines.append(f"  平均盈利:             ${summary['avg_win']:.2f}")
+    lines.append(f"  平均亏损:             ${summary['avg_loss']:.2f}")
+    lines.append(f"  最佳交易:             ${summary['best_trade']:.2f}")
+    lines.append(f"  最差交易:             ${summary['worst_trade']:.2f}")
     lines.append("")
     lines.append("=" * 50)
 

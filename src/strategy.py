@@ -1,21 +1,19 @@
 """
-Asymmetric strategy signal generation.
+非对称策略信号生成。
 
-This is the **core logic module** of the EA. It generates entry signals,
-computes initial stop-loss / take-profit levels, and provides trailing-stop
-calculations.
+这是EA的**核心逻辑模块**。它生成入场信号，
+计算初始止损/止盈水平，并提供移动止损计算。
 
-Asymmetry (intentional — do NOT collapse):
-  - **Long entry**:  PSAR crosses above prior candle's high → Buy Stop pending order
-  - **Short entry**: MACD histogram crosses below zero → market execution
-  - **Long trailing**:  ATR-based (dynamic, adapts to volatility)
-  - **Short trailing**: Fixed-point (static, in dollars)
+非对称性（有意为之 — 请勿合并）:
+  - **多头入场**:  PSAR上穿前一根K线高点 → 买入止损挂单
+  - **空头入场**: MACD柱状线下穿零轴 → 市价执行
+  - **多头移动止损**:  基于ATR（动态，适应波动率）
+  - **空头移动止损**:  固定点数（静态，以美元计）
 
-Design rules:
-  - No look-ahead — all calculations use data up to and including the
-    signal bar index.
-  - All numeric parameters read from the *config* dict — nothing hardcoded.
-  - No pandas dependency — pure NumPy.
+设计规则:
+  - 无前视偏差 — 所有计算仅使用截至信号K线索引的数据。
+  - 所有数值参数从*config*字典读取 — 无硬编码。
+  - 无pandas依赖 — 纯NumPy。
 """
 
 from __future__ import annotations
@@ -25,22 +23,21 @@ from dataclasses import dataclass
 import numpy as np
 
 # ---------------------------------------------------------------------------
-# Data types
+# 数据类型
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class Signal:
-    """A trading entry signal.
+    """交易入场信号。
 
-    Attributes:
-        type: ``'long'`` or ``'short'``.
-        bar_index: 0-based index of the bar where the trigger condition
-            was first met.
-        entry_type: ``'buy_stop'`` (long, pending) or ``'market'`` (short).
-        entry_price: Target entry price in dollars.
-        sl_price: Initial stop-loss price in dollars.
-        tp_price: Take-profit price in dollars.
+    属性:
+        type: ``'long'``（多头）或 ``'short'``（空头）。
+        bar_index: 触发条件首次满足的K线的基于零的索引。
+        entry_type: ``'buy_stop'``（多头，挂单）或 ``'market'``（空头，市价）。
+        entry_price: 目标入场价格（美元）。
+        sl_price: 初始止损价格（美元）。
+        tp_price: 止盈价格（美元）。
     """
 
     type: str
@@ -52,7 +49,7 @@ class Signal:
 
 
 # ---------------------------------------------------------------------------
-# Public API — signal generation
+# 公共API — 信号生成
 # ---------------------------------------------------------------------------
 
 
@@ -66,56 +63,55 @@ def generate_signals(
     atr_long: np.ndarray,
     config: dict,
 ) -> list[Signal]:
-    """Generate entry signals by scanning all bars.
+    """通过扫描所有K线生成入场信号。
 
-    Long entry (Buy Stop):
-        Triggered when **PSAR crosses above the prior candle's high**::
+    多头入场（买入止损单）:
+        当 **PSAR上穿前一根K线高点** 时触发::
 
             psar[i] > high[i-1]  AND  psar[i-1] <= high[i-2]
 
-        Buy Stop price = ``high[i] + buy_stop_offset_points × 0.01``.
+        买入止损价格 = ``high[i] + buy_stop_offset_points × 0.01``。
 
-    Short entry (Market):
-        Triggered when **MACD histogram crosses below zero**::
+    空头入场（市价）:
+        当 **MACD柱状线下穿零轴** 时触发::
 
             histogram[i] < 0  AND  histogram[i-1] >= 0
 
-        Entry price = ``close[i]`` (proxy for next bar's open).
+        入场价格 = ``close[i]``（作为下一根K线开盘价的代理）。
 
-    Both entry types compute SL / TP from the ATR values at bar *i*
-    (the signal bar), **not** from any future bar.
+    两种入场类型均使用第*i*根K线（信号K线）的ATR值计算止损/止盈，
+    **而非**任何未来K线。
 
-    Args:
-        high:           1-D array of high prices.
-        low:            1-D array of low prices (unused except as passthrough).
-        close:          1-D array of closing prices.
-        psar:           1-D array of Parabolic SAR values.
-        macd_histogram: 1-D array of MACD histogram values.
-        atr_short:      1-D array of short-period ATR values.
-        atr_long:       1-D array of long-period ATR values.
-        config:         Merged configuration dict (see :mod:`src.config`).
+    参数:
+        high:           最高价一维数组。
+        low:            最低价一维数组（仅作为占位传递）。
+        close:          收盘价一维数组。
+        psar:           抛物线SAR值一维数组。
+        macd_histogram: MACD柱状图值一维数组。
+        atr_short:      短周期ATR值一维数组。
+        atr_long:       长周期ATR值一维数组。
+        config:         合并后的配置字典（参见 :mod:`src.config`）。
 
-    Returns:
-        List of :class:`Signal` objects in chronological order
-        (by ``bar_index``).
+    返回:
+        按时间顺序（``bar_index``）排列的 :class:`Signal` 对象列表。
     """
-    # ── config extraction ─────────────────────────────────────────────────
+    # ── 提取配置 ─────────────────────────────────────────────────
     sl_mult = config["atr"]["sl_multiplier"]
     tp_mult = config["atr"]["tp_multiplier"]
     offset_pts = config["risk"]["buy_stop_offset_points"]
-    offset_dollar = offset_pts * 0.01  # 1 point = $0.01 for XAUUSD
+    offset_dollar = offset_pts * 0.01  # XAUUSD 1点 = $0.01
 
     n = len(high)
     signals: list[Signal] = []
 
-    # Iterate from bar 2 onward — PSAR long condition needs ``high[i-2]``.
+    # 从第2根K线开始遍历 — PSAR多头条件需要 ``high[i-2]``。
     for i in range(2, n):
-        # ── skip bars where any required indicator is NaN ──────────────
+        # ── 跳过任一所需指标为NaN的K线 ──────────────
         if _any_nan(psar[i], psar[i - 1], macd_histogram[i],
                     macd_histogram[i - 1], atr_short[i], atr_long[i]):
             continue
 
-        # ── Long: PSAR crosses above prior candle's high ───────────────
+        # ── 多头：PSAR上穿前一根K线高点 ───────────────
         if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
             entry_price = high[i] + offset_dollar
             sl_price = entry_price - atr_short[i] * sl_mult
@@ -130,9 +126,9 @@ def generate_signals(
                 tp_price=tp_price,
             ))
 
-        # ── Short: MACD histogram crosses below zero ──────────────────
+        # ── 空头：MACD柱状线下穿零轴 ──────────────────
         if macd_histogram[i] < 0 and macd_histogram[i - 1] >= 0:
-            entry_price = close[i]  # proxy for next bar's open
+            entry_price = close[i]  # 作为下一根K线开盘价的代理
             sl_price = entry_price + atr_short[i] * sl_mult
             tp_price = entry_price - atr_long[i] * tp_mult
 
@@ -149,7 +145,7 @@ def generate_signals(
 
 
 # ---------------------------------------------------------------------------
-# Public API — trailing stops
+# 公共API — 移动止损
 # ---------------------------------------------------------------------------
 
 
@@ -159,27 +155,27 @@ def calc_long_trailing_stop(
     current_sl: float,
     config: dict,
 ) -> float:
-    """Calculate the new trailing stop for a **long** position.
+    """计算**多头**仓位的新移动止损。
 
-    Long trailing is **ATR-based**::
+    多头移动止损**基于ATR**::
 
         new_sl = current_low - (atr_short_current × long_trail_multiplier)
 
-    The trailing stop **only moves UP** (tightens).  It never moves down
-    (widen).  Returns ``max(new_sl, current_sl)``.
+    移动止损**只能上移**（收紧）。绝不会下移（放宽）。
+    返回 ``max(new_sl, current_sl)``。
 
-    Args:
-        current_low:        The low price of the current bar.
-        atr_short_current:  Short-period ATR at the current bar.
-        current_sl:         The current (previous) stop-loss level.
-        config:             Configuration dict.
+    参数:
+        current_low:        当前K线的最低价。
+        atr_short_current:  当前K线的短周期ATR。
+        current_sl:         当前（前一个）止损水平。
+        config:             配置字典。
 
-    Returns:
-        The new stop-loss level (in dollars).
+    返回:
+        新的止损水平（美元）。
     """
     trail_mult = config["atr"]["long_trail_multiplier"]
     new_sl = current_low - atr_short_current * trail_mult
-    # Never widen — only tighten
+    # 绝不放宽 — 只收紧
     return max(new_sl, current_sl)
 
 
@@ -188,35 +184,35 @@ def calc_short_trailing_stop(
     current_sl: float,
     config: dict,
 ) -> float:
-    """Calculate the new trailing stop for a **short** position.
+    """计算**空头**仓位的新移动止损。
 
-    Short trailing is **fixed-point**::
+    空头移动止损**基于固定点数**::
 
         new_sl = current_high + short_fixed_trail_points × 0.01
 
-    The trailing stop **only moves DOWN** (tightens).  It never moves up
-    (widen).  Returns ``min(new_sl, current_sl)``.
+    移动止损**只能下移**（收紧）。绝不会上移（放宽）。
+    返回 ``min(new_sl, current_sl)``。
 
-    Args:
-        current_high:   The high price of the current bar.
-        current_sl:     The current (previous) stop-loss level.
-        config:         Configuration dict.
+    参数:
+        current_high:   当前K线的最高价。
+        current_sl:     当前（前一个）止损水平。
+        config:         配置字典。
 
-    Returns:
-        The new stop-loss level (in dollars).
+    返回:
+        新的止损水平（美元）。
     """
     trail_pts = config["risk"]["short_fixed_trail_points"]
-    trail_dollar = trail_pts * 0.01  # 1 point = $0.01
+    trail_dollar = trail_pts * 0.01  # 1点 = $0.01
     new_sl = current_high + trail_dollar
-    # Never widen — only tighten
+    # 绝不放宽 — 只收紧
     return min(new_sl, current_sl)
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# 内部辅助函数
 # ---------------------------------------------------------------------------
 
 
 def _any_nan(*values: float) -> bool:
-    """Return ``True`` if any of *values* is NaN."""
+    """如果任一*values*为NaN，返回``True``。"""
     return any(np.isnan(v) for v in values)

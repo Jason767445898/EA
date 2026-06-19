@@ -1,34 +1,34 @@
 """
-Pure NumPy technical indicator calculations.
+纯NumPy技术指标计算。
 
-Indicators:
-  calc_ema  — Exponential Moving Average
-  calc_atr  — Average True Range (Wilder's smoothing)
-  calc_psar — Parabolic SAR
-  calc_macd — MACD (Moving Average Convergence Divergence)
+指标:
+  calc_ema  — 指数移动平均线
+  calc_atr  — 平均真实波幅（Wilder平滑法）
+  calc_psar — 抛物线SAR
+  calc_macd — MACD（指数平滑异同移动平均线）
 
-All functions accept and return numpy arrays. No pandas dependency.
+所有函数接受并返回numpy数组。无pandas依赖。
 """
 
 import numpy as np
 
 
 # =============================================================================
-# EMA — Exponential Moving Average
+# EMA — 指数移动平均线
 # =============================================================================
 
 def calc_ema(data: np.ndarray, period: int) -> np.ndarray:
     """
-    Exponential Moving Average.
+    指数移动平均线。
 
-    Uses alpha = 2 / (period + 1).  Seeded with the first data point.
+    使用 alpha = 2 / (period + 1)。以第一个数据点初始化。
 
-    Args:
-        data: 1-D array of prices.
-        period: EMA lookback period.
+    参数:
+        data: 一维价格数组。
+        period: EMA回溯周期。
 
-    Returns:
-        1-D array same length as input.
+    返回:
+        与输入等长的一维数组。
     """
     data = np.asarray(data, dtype=np.float64)
     n = len(data)
@@ -39,7 +39,7 @@ def calc_ema(data: np.ndarray, period: int) -> np.ndarray:
     alpha = 2.0 / (period + 1.0)
     result[0] = data[0]
 
-    # Recurrence: EMA_i = alpha * price_i + (1 - alpha) * EMA_{i-1}
+    # 递推公式: EMA_i = alpha * price_i + (1 - alpha) * EMA_{i-1}
     for i in range(1, n):
         result[i] = alpha * data[i] + (1.0 - alpha) * result[i - 1]
 
@@ -47,7 +47,7 @@ def calc_ema(data: np.ndarray, period: int) -> np.ndarray:
 
 
 # =============================================================================
-# ATR — Average True Range (Wilder's smoothing)
+# ATR — 平均真实波幅（Wilder平滑法）
 # =============================================================================
 
 def calc_atr(
@@ -57,25 +57,25 @@ def calc_atr(
     period: int = 14,
 ) -> np.ndarray:
     """
-    Average True Range — Wilder's smoothing method.
+    平均真实波幅 — Wilder平滑法。
 
-    True Range:
+    真实波幅:
         TR = max(high - low, |high - prev_close|, |low - prev_close|)
 
-    First ATR value (at index `period - 1`) is the simple mean of the
-    first `period` TR values.  Subsequent values use Wilder's smoothing:
+    第一个ATR值（位于索引 `period - 1`）是前 `period` 个TR值的简单均值。
+    后续值使用Wilder平滑:
         ATR_i = (ATR_{i-1} * (period - 1) + TR_i) / period
 
-    The first `period` bars are **NaN** (warm-up).
+    前 `period` 根K线为 **NaN**（预热期）。
 
-    Args:
-        high:  1-D array of high prices.
-        low:   1-D array of low prices.
-        close: 1-D array of closing prices.
-        period: ATR lookback period (default 14).
+    参数:
+        high:  最高价一维数组。
+        low:   最低价一维数组。
+        close: 收盘价一维数组。
+        period: ATR回溯周期（默认14）。
 
-    Returns:
-        1-D array same length as input.  First `period` values are NaN.
+    返回:
+        与输入等长的一维数组。前 `period` 个值为NaN。
     """
     high = np.asarray(high, dtype=np.float64)
     low = np.asarray(low, dtype=np.float64)
@@ -86,8 +86,8 @@ def calc_atr(
     if n < period + 1:
         return result
 
-    # True Range — starts at bar 1 (need prev_close).
-    # tr[j] corresponds to bar j+1 (j from 0 to n-2).
+    # 真实波幅 — 从第1根K线开始（需要前一收盘价）。
+    # tr[j] 对应第 j+1 根K线（j 从0到 n-2）。
     prev_close = close[:-1]
     tr = np.maximum(
         high[1:] - low[1:],
@@ -97,11 +97,11 @@ def calc_atr(
         ),
     )
 
-    # First ATR = simple average of first `period` TR values
+    # 第一个ATR = 前 `period` 个TR值的简单平均
     first_atr = np.mean(tr[:period])
     result[period] = first_atr
 
-    # Wilder's smoothing for remaining bars
+    # 对剩余K线使用Wilder平滑
     for i in range(period + 1, n):
         tr_idx = i - 1  # tr index for bar i
         result[i] = (result[i - 1] * (period - 1) + tr[tr_idx]) / period
@@ -110,7 +110,7 @@ def calc_atr(
 
 
 # =============================================================================
-# PSAR — Parabolic SAR
+# PSAR — 抛物线SAR
 # =============================================================================
 
 def calc_psar(
@@ -120,38 +120,37 @@ def calc_psar(
     maximum: float = 0.2,
 ) -> np.ndarray:
     """
-    Parabolic SAR (Stop and Reverse).
+    抛物线SAR（止损与反转）。
 
-    Determines initial trend from the first two closing prices:
-        - If close[1] > close[0] → uptrend
-        - Otherwise → downtrend
+    根据前两根K线的收盘价确定初始趋势:
+        - 如果 close[1] > close[0] → 上升趋势
+        - 否则 → 下降趋势
 
-    In an uptrend:
+    上升趋势中:
         SAR_new = SAR_prev + AF * (EP - SAR_prev)
-        EP = highest high seen in this trend
-        On reversal (low < SAR_prev): switch to downtrend, SAR = EP
+        EP = 该趋势中出现的最高高点
+        反转时（low < SAR_prev）: 切换为下降趋势，SAR = EP
 
-    In a downtrend:
+    下降趋势中:
         SAR_new = SAR_prev - AF * (SAR_prev - EP)
-        EP = lowest low seen in this trend
-        On reversal (high > SAR_prev): switch to uptrend, SAR = EP
+        EP = 该趋势中出现的最低低点
+        反转时（high > SAR_prev）: 切换为上升趋势，SAR = EP
 
-    Acceleration Factor (AF):
-        Starts at `step`, increments by `step` each time a new EP is
-        reached, capped at `maximum`.
+    加速因子（AF）:
+        从 `step` 开始，每次触及新EP时增加 `step`，上限为 `maximum`。
 
-    Acceleration constraint:
-        Uptrend:   SAR cannot be above the prior two lows.
-        Downtrend: SAR cannot be below the prior two highs.
+    加速约束:
+        上升趋势:   SAR不能高于前两根K线的最低点。
+        下降趋势: SAR不能低于前两根K线的最高点。
 
-    Args:
-        high: 1-D array of high prices.
-        low:  1-D array of low prices.
-        step: Acceleration factor step (default 0.02).
-        maximum: Maximum acceleration factor (default 0.2).
+    参数:
+        high: 最高价一维数组。
+        low:  最低价一维数组。
+        step: 加速因子步长（默认0.02）。
+        maximum: 最大加速因子（默认0.2）。
 
-    Returns:
-        1-D array same length as input.
+    返回:
+        与输入等长的一维数组。
     """
     high = np.asarray(high, dtype=np.float64)
     low = np.asarray(low, dtype=np.float64)
@@ -161,79 +160,79 @@ def calc_psar(
     if n < 2:
         return result
 
-    # --- Determine initial trend from first two bars ----------------
-    # We use high/low to infer "close" direction when close is not
-    # available — for robustness, just use the midpoints:
+    # --- 从前两根K线确定初始趋势 ----------------
+    # 在没有收盘价时使用高/低价推断方向
+    # — 为稳健起见，使用中点:
     c0 = (high[0] + low[0]) / 2.0
     c1 = (high[1] + low[1]) / 2.0
 
     if c1 > c0:
-        # Uptrend
+        # 上升趋势
         trend = 1
-        ep = max(high[0], high[1])  # extreme point (highest high)
+        ep = max(high[0], high[1])  # 极点（最高高点）
         result[0] = min(low[0], low[1])
     else:
-        # Downtrend
+        # 下降趋势
         trend = -1
-        ep = min(low[0], low[1])  # extreme point (lowest low)
+        ep = min(low[0], low[1])  # 极点（最低低点）
         result[0] = max(high[0], high[1])
 
-    af = step  # acceleration factor
+    af = step  # 加速因子
 
-    # --- Iterate through remaining bars -----------------------------
+    # --- 遍历剩余K线 -----------------------------
     for i in range(1, n):
         prev_sar = result[i - 1]
 
-        if trend == 1:  # ----------- UPTREND ------------------------
-            # Compute candidate SAR
+        if trend == 1:  # ----------- 上升趋势 ------------------------
+            # 计算候选SAR
             sar_candidate = prev_sar + af * (ep - prev_sar)
 
-            # Acceleration constraint: SAR cannot be above prior two lows
+            # 加速约束：SAR不能高于前两根K线的最低点
             if i >= 2:
                 sar_candidate = min(sar_candidate, low[i - 1], low[i - 2])
             elif i >= 1:
                 sar_candidate = min(sar_candidate, low[i - 1])
 
-            # SAR cannot be inside the current bar (more conservative)
+            # SAR不能位于当前K线内部（更保守）
             sar_candidate = min(sar_candidate, low[i])
 
-            # Reversal check: did price cross the *previous* SAR?
+            # 反转检查：价格是否穿越了*前一根*SAR？
             if low[i] < prev_sar:
-                # REVERSAL → downtrend
-                result[i] = ep  # SAR becomes prior uptrend's extreme high
+                # 反转 → 下降趋势
+                result[i] = ep  # SAR变为前上升趋势的极点高点
                 trend = -1
                 ep = low[i]
                 af = step
             else:
                 result[i] = sar_candidate
-                # Update EP and AF
+                # 更新EP和AF
                 if high[i] > ep:
                     ep = high[i]
                     af = min(af + step, maximum)
 
-        else:  # trend == -1  ------ DOWNTREND -----------------------
-            # Compute candidate SAR
+        else:  # trend == -1  ------ 下降趋势 -----------------------
+            # 计算候选SAR
             sar_candidate = prev_sar - af * (prev_sar - ep)
 
-            # Acceleration constraint: SAR cannot be below prior two highs
+            # 加速约束：SAR不能低于前两根K线的最高点
             if i >= 2:
                 sar_candidate = max(sar_candidate, high[i - 1], high[i - 2])
             elif i >= 1:
                 sar_candidate = max(sar_candidate, high[i - 1])
 
-            # SAR cannot be inside the current bar
+            # SAR不能位于当前K线内部
             sar_candidate = max(sar_candidate, high[i])
 
-            # Reversal check
+            # 反转检查
             if high[i] > prev_sar:
-                # REVERSAL → uptrend
-                result[i] = ep  # SAR becomes prior downtrend's extreme low
+                # 反转 → 上升趋势
+                result[i] = ep  # SAR变为前下降趋势的极点低点
                 trend = 1
                 ep = high[i]
                 af = step
             else:
                 result[i] = sar_candidate
-                # Update EP and AF
+                # 更新EP和AF
                 if low[i] < ep:
                     ep = low[i]
                     af = min(af + step, maximum)
@@ -242,7 +241,7 @@ def calc_psar(
 
 
 # =============================================================================
-# MACD — Moving Average Convergence Divergence
+# MACD — 指数平滑异同移动平均线
 # =============================================================================
 
 def calc_macd(
@@ -252,23 +251,23 @@ def calc_macd(
     signal: int = 9,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    MACD (Moving Average Convergence Divergence).
+    MACD（指数平滑异同移动平均线）。
 
-        MACD Line  = EMA(close, fast) - EMA(close, slow)
-        Signal Line = EMA(MACD Line, signal)
-        Histogram   = MACD Line - Signal Line
+        MACD线 = EMA(close, fast) - EMA(close, slow)
+        信号线 = EMA(MACD线, signal)
+        柱状图 = MACD线 - 信号线
 
-    All EMAs use the standard alpha = 2 / (period + 1).
+    所有EMA均使用标准 alpha = 2 / (period + 1)。
 
-    Args:
-        close:  1-D array of closing prices.
-        fast:   Fast EMA period (default 12).
-        slow:   Slow EMA period (default 26).
-        signal: Signal line EMA period (default 9).
+    参数:
+        close:  收盘价一维数组。
+        fast:   快线EMA周期（默认12）。
+        slow:   慢线EMA周期（默认26）。
+        signal: 信号线EMA周期（默认9）。
 
-    Returns:
-        Tuple of three 1-D arrays: (macd_line, signal_line, histogram).
-        All have the same length as the input.
+    返回:
+        三个一维数组的元组：(macd_line, signal_line, histogram)。
+        全部与输入等长。
     """
     close = np.asarray(close, dtype=np.float64)
 

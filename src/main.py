@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-CLI entry point — orchestrates the full EA backtest pipeline.
+CLI入口 — 编排完整的EA回测流程。
 
-Pipeline:
-  1. Load config YAML
-  2. Load CSV data (optionally filtered by date range)
-  3. Compute technical indicators (PSAR, ATR short/long, MACD)
-  4. Generate trading signals
-  5. Run bar-by-bar backtest
-  6. Print summary statistics
-  7. Save outputs (trades CSV, equity CSV, equity curve PNG)
+流程:
+  1. 加载配置YAML
+  2. 加载CSV数据（可选按日期范围过滤）
+  3. 计算技术指标（PSAR、ATR短/长、MACD）
+  4. 生成交易信号
+  5. 运行逐K线回测
+  6. 打印汇总统计
+  7. 保存输出（交易CSV、权益CSV、权益曲线PNG）
 
-Usage:
+用法:
     python src/main.py --data data/XAUUSD_H1_data.csv \\
                        --start 2010-01-01 --end 2010-03-01 \\
                        --output output/
@@ -37,12 +37,12 @@ from src.reporting import (
 )
 
 # ---------------------------------------------------------------------------
-# Argument parser
+# 参数解析器
 # ---------------------------------------------------------------------------
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Build and parse the CLI argument namespace."""
+    """构建并解析CLI参数命名空间。"""
     parser = argparse.ArgumentParser(
         description=(
             "非对称双驱黄金EA — Asymmetric Dual-Drive Gold EA Backtest\n"
@@ -52,79 +52,79 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--config",
         default="config/default.yaml",
-        help="Path to config YAML (default: config/default.yaml)",
+        help="配置YAML文件路径（默认: config/default.yaml）",
     )
     parser.add_argument(
         "--data",
         required=True,
-        help="Path to CSV data file (required)",
+        help="CSV数据文件路径（必填）",
     )
     parser.add_argument(
         "--start",
         default=None,
-        help="Start date YYYY-MM-DD (default: use all data)",
+        help="起始日期 YYYY-MM-DD（默认: 使用全部数据）",
     )
     parser.add_argument(
         "--end",
         default=None,
-        help="End date YYYY-MM-DD (default: use all data)",
+        help="结束日期 YYYY-MM-DD（默认: 使用全部数据）",
     )
     parser.add_argument(
         "--output",
         default="output/",
-        help="Output directory (default: output/)",
+        help="输出目录（默认: output/）",
     )
     return parser.parse_args(argv)
 
 
 # ---------------------------------------------------------------------------
-# Pipeline
+# 处理流程
 # ---------------------------------------------------------------------------
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the full backtest pipeline.  Returns 0 on success, 1 on error."""
+    """运行完整的回测流程。成功返回0，出错返回1。"""
     args = parse_args(argv)
 
-    # ── 1. Load config ────────────────────────────────────────────────────
-    print("[main] Loading config ...", file=sys.stderr)
+    # ── 1. 加载配置 ────────────────────────────────────────────────────
+    print("[主程序] 正在加载配置...", file=sys.stderr)
     try:
         config = load_config(args.config)
     except FileNotFoundError:
-        print(f"[ERROR] Config file not found: {args.config}", file=sys.stderr)
+        print(f"[错误] 配置文件未找到: {args.config}", file=sys.stderr)
         return 1
     except ValueError as exc:
-        print(f"[ERROR] Invalid config: {exc}", file=sys.stderr)
+        print(f"[错误] 配置无效: {exc}", file=sys.stderr)
         return 1
 
-    # ── 2. Load data ──────────────────────────────────────────────────────
-    print(f"[main] Loading data from {args.data} ...", file=sys.stderr)
+    # ── 2. 加载数据 ──────────────────────────────────────────────────────
+    print(f"[主程序] 正在从{args.data}加载数据...", file=sys.stderr)
     try:
         data = load_csv(args.data)
     except FileNotFoundError:
-        print(f"[ERROR] Data file not found: {args.data}", file=sys.stderr)
+        print(f"[错误] 数据文件未找到: {args.data}", file=sys.stderr)
         return 1
     except Exception as exc:
-        print(f"[ERROR] Failed to load data: {exc}", file=sys.stderr)
+        print(f"[错误] 数据加载失败: {exc}", file=sys.stderr)
         return 1
 
-    # Apply date filter if either --start or --end was provided
+    # 如果提供了--start或--end，则应用日期过滤
     if args.start is not None or args.end is not None:
         start = args.start if args.start is not None else "1900-01-01"
         end = args.end if args.end is not None else "2100-01-01"
-        print(f"[main] Filtering data [{start} .. {end}] ...", file=sys.stderr)
+        print(f"[主程序] 正在过滤数据 [{start} .. {end}] ...", file=sys.stderr)
         data = filter_dates(data, start, end)
 
     n_rows = len(data["date"])
-    print(f"[main] Loaded {n_rows} rows", file=sys.stderr)
+    print(f"[主程序] 已加载 {n_rows} 行", file=sys.stderr)
 
     if n_rows == 0:
-        print("[ERROR] No data rows after filtering — nothing to backtest",
+        print("[错误] 过滤后无数据行 — 无法回测",
               file=sys.stderr)
         return 1
 
-    # ── 3. Compute indicators ─────────────────────────────────────────────
-    print("[main] Computing indicators ...", file=sys.stderr)
+    # ── 3. 计算指标 ─────────────────────────────────────────────────────
+    print("[主程序] 正在计算指标...", file=sys.stderr)
 
     psar = calc_psar(
         data["high"],
@@ -154,8 +154,8 @@ def main(argv: list[str] | None = None) -> int:
         config["macd"]["signal"],
     )
 
-    # ── 4. Generate signals ───────────────────────────────────────────────
-    print("[main] Generating signals ...", file=sys.stderr)
+    # ── 4. 生成信号 ───────────────────────────────────────────────
+    print("[主程序] 正在生成信号...", file=sys.stderr)
 
     signals = generate_signals(
         data["high"],
@@ -167,45 +167,45 @@ def main(argv: list[str] | None = None) -> int:
         atr_long,
         config,
     )
-    print(f"[main] Generated {len(signals)} signals "
-          f"({sum(1 for s in signals if s.type == 'long')} long, "
-          f"{sum(1 for s in signals if s.type == 'short')} short)",
+    print(f"[主程序] 已生成 {len(signals)} 个信号 "
+          f"({sum(1 for s in signals if s.type == 'long')} 多头, "
+          f"{sum(1 for s in signals if s.type == 'short')} 空头)",
           file=sys.stderr)
 
-    # ── 5. Attach ATR to data dict (used by backtest engine) ──────────────
+    # ── 5. 将ATR附加到数据字典（供回测引擎使用） ──────────────
     data["atr_short"] = atr_short
 
-    # ── 6. Run backtest ───────────────────────────────────────────────────
-    print("[main] Running backtest ...", file=sys.stderr)
+    # ── 6. 运行回测 ───────────────────────────────────────────────────
+    print("[主程序] 正在运行回测...", file=sys.stderr)
 
     result = run_backtest(data, signals, config)
-    print(f"[main] Backtest complete — {len(result.trades)} trades, "
-          f"final balance ${result.final_balance:.2f}",
+    print(f"[主程序] 回测完成 — {len(result.trades)} 笔交易, "
+          f"最终余额 ${result.final_balance:.2f}",
           file=sys.stderr)
 
-    # ── 7. Print summary ──────────────────────────────────────────────────
+    # ── 7. 打印汇总 ──────────────────────────────────────────────────
     summary = compute_summary(result)
     print_summary(summary)
 
-    # ── 8. Save outputs ───────────────────────────────────────────────────
+    # ── 8. 保存输出 ───────────────────────────────────────────────────
     os.makedirs(args.output, exist_ok=True)
 
     trades_path = os.path.join(args.output, "trades.csv")
     generate_trade_csv(result.trades, trades_path)
-    print(f"[main] Trades saved to {trades_path}", file=sys.stderr)
+    print(f"[主程序] 交易记录已保存至 {trades_path}", file=sys.stderr)
 
     equity_csv_path = os.path.join(args.output, "equity.csv")
     generate_equity_csv(result.equity_curve, equity_csv_path)
-    print(f"[main] Equity CSV saved to {equity_csv_path}", file=sys.stderr)
+    print(f"[主程序] 权益CSV已保存至 {equity_csv_path}", file=sys.stderr)
 
     equity_png_path = os.path.join(args.output, "equity.png")
     plot_equity(result.equity_curve, equity_png_path)
-    print(f"[main] Equity chart saved to {equity_png_path}", file=sys.stderr)
+    print(f"[主程序] 权益图表已保存至 {equity_png_path}", file=sys.stderr)
 
-    # ── Done ──────────────────────────────────────────────────────────────
-    print(f"[main] Backtest complete. {len(result.trades)} trades. "
-          f"Final balance: ${result.final_balance:.2f}. "
-          f"Output saved to {os.path.abspath(args.output)}/",
+    # ── 完成 ──────────────────────────────────────────────────────────────
+    print(f"[主程序] 回测完成。{len(result.trades)} 笔交易。"
+          f"最终余额: ${result.final_balance:.2f}. "
+          f"输出已保存至 {os.path.abspath(args.output)}/",
           file=sys.stderr)
 
     return 0

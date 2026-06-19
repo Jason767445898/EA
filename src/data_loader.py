@@ -1,7 +1,7 @@
-"""Data loader for XAUUSD H1 CSV backtesting data.
+"""XAUUSD H1 CSV回测数据加载器。
 
-Reads the semicolon-delimited CSV file at data/XAUUSD_H1_data.csv
-and returns structured numpy arrays suitable for backtesting.
+读取 data/XAUUSD_H1_data.csv 的分号分隔CSV文件，
+返回适合回测的结构化numpy数组。
 """
 
 from __future__ import annotations
@@ -14,36 +14,36 @@ import pandas as pd
 
 
 def load_csv(filepath: str) -> Dict[str, np.ndarray]:
-    """Load the XAUUSD H1 CSV and return structured numpy arrays.
+    """加载XAUUSD H1 CSV并返回结构化numpy数组。
 
-    Args:
-        filepath: Absolute or relative path to the CSV file.
+    参数:
+        filepath: CSV文件的绝对或相对路径。
 
-    Returns:
-        A dictionary with keys:
-            'date'  — numpy datetime64 array (UTC)
-            'open'  — numpy float64 array
-            'high'  — numpy float64 array
-            'low'   — numpy float64 array
-            'close' — numpy float64 array
+    返回:
+        包含以下键的字典:
+            'date'  — numpy datetime64数组 (UTC)
+            'open'  — numpy float64数组
+            'high'  — numpy float64数组
+            'low'   — numpy float64数组
+            'close' — numpy float64数组
 
-        The 'Volume' column is excluded (not used by the strategy spec).
+        不包含'Volume'列（策略规范中未使用）。
     """
     if not os.path.isfile(filepath):
         raise FileNotFoundError(f"CSV file not found: {filepath}")
 
-    # Read with pandas for robust date parsing.
-    # The CSV has its own header row — let pandas use it directly.
+    # 使用pandas进行稳健的日期解析。
+    # CSV自带表头行 — 让pandas直接使用。
     df = pd.read_csv(
         filepath,
         sep=";",
         parse_dates=["Date"],
     )
 
-    # Convert the parsed Date column to numpy datetime64[ms]
+    # 将解析后的Date列转换为numpy datetime64[ms]
     date_arr = df["Date"].to_numpy(dtype="datetime64[ms]")
 
-    # Convert OHLC columns to numpy float64 (skip Volume)
+    # 将OHLC列转换为numpy float64（跳过Volume）
     open_arr = df["Open"].to_numpy(dtype=np.float64)
     high_arr = df["High"].to_numpy(dtype=np.float64)
     low_arr = df["Low"].to_numpy(dtype=np.float64)
@@ -63,19 +63,19 @@ def filter_dates(
     start: str,
     end: str,
 ) -> Dict[str, np.ndarray]:
-    """Slice data to an inclusive date range.
+    """将数据切片到指定的日期范围（含两端）。
 
-    Args:
-        data:         Dictionary returned by load_csv().
-        start:        Start date string in "YYYY-MM-DD" format (inclusive).
-        end:          End date string in "YYYY-MM-DD" format (inclusive).
+    参数:
+        data:         load_csv()返回的字典。
+        start:        起始日期字符串，格式为"YYYY-MM-DD"（含）。
+        end:          结束日期字符串，格式为"YYYY-MM-DD"（含）。
 
-    Returns:
-        A dictionary with the same keys as `data`, sliced to rows where
-        start <= date <= end.  Arrays may be empty if no rows fall in range.
+    返回:
+        与`data`具有相同键的字典，切片到 start <= date <= end 的行。
+        如果范围内没有数据行，数组可能为空。
     """
     start_dt = np.datetime64(start)
-    # End is inclusive, so add one day (used with < comparison below)
+    # 结束日期含两端，所以加一天（配合下面 < 比较使用）
     end_dt = np.datetime64(end) + np.timedelta64(1, "D")
 
     dates = data["date"]
@@ -89,14 +89,14 @@ def get_rows_between(
     start_idx: int,
     end_idx: int,
 ) -> Dict[str, np.ndarray]:
-    """Slice data by zero-based integer row indices.
+    """按基于零的整数行索引切片数据。
 
-    Args:
-        data:      Dictionary returned by load_csv().
-        start_idx: First row index to include (inclusive).
-        end_idx:   Last row index to include (exclusive, Python slicing style).
+    参数:
+        data:      load_csv()返回的字典。
+        start_idx: 要包含的第一行索引（含）。
+        end_idx:   要包含的最后一行索引（不含，Python切片风格）。
 
-    Returns:
-        A dictionary with the same keys, sliced to data[start_idx:end_idx].
+    返回:
+        相同键的字典，切片为 data[start_idx:end_idx]。
     """
     return {key: arr[start_idx:end_idx] for key, arr in data.items()}

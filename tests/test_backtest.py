@@ -1,10 +1,10 @@
 """
-Tests for the backtest engine (src/backtest.py).
+回测引擎的测试（src/backtest.py）。
 
-Covers: trade lifecycle (long BST + short market), BST expiry,
-trailing stops, TP-over-SL priority, end-of-data force close,
-single-position constraint, PnL accuracy, equity curve recording,
-zero-signal edge case, and gap-open scenarios.
+覆盖范围：交易生命周期（多头BST+空头市价）、BST过期、
+追踪止损、止盈优先于止损、数据结束强制平仓、
+单仓位约束、盈亏准确性、权益曲线记录、
+零信号边界情况及跳空开盘场景。
 """
 
 import copy
@@ -18,12 +18,12 @@ from src.strategy import Signal
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Helpers
+# 辅助函数
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 def _make_cfg(**overrides) -> dict:
-    """Return a deep-copy of DEFAULT_CONFIG with optional overrides."""
+    """返回DEFAULT_CONFIG的深拷贝，可带可选覆盖参数。"""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     for k, v in overrides.items():
         if isinstance(v, dict) and isinstance(cfg.get(k), dict):
@@ -42,10 +42,10 @@ def _make_data(
     atr_short: np.ndarray | None = None,
     base: float = 100.0,
 ) -> dict[str, np.ndarray]:
-    """Build a valid *data* dict for ``run_backtest``.
+    """为``run_backtest``构建有效的*数据*字典。
 
-    If *high* / *low* / *close* are not given, flat arrays at *base* are
-    generated (high = base + 1, low = base - 1, close = base).
+    如果未给出*high*/*low*/*close*，则生成*base*处的扁平数组
+    （high = base + 1, low = base - 1, close = base）。
     """
     if high is None:
         high = np.full(n, base + 1.0, dtype=np.float64)
@@ -71,7 +71,7 @@ def _make_data(
 
 
 def _sig_long(idx: int, entry: float, sl: float, tp: float) -> Signal:
-    """Shortcut for a long Buy Stop signal."""
+    """多头Buy Stop信号的快捷函数。"""
     return Signal(
         type="long",
         bar_index=idx,
@@ -83,7 +83,7 @@ def _sig_long(idx: int, entry: float, sl: float, tp: float) -> Signal:
 
 
 def _sig_short(idx: int, entry: float, sl: float, tp: float) -> Signal:
-    """Shortcut for a short market signal."""
+    """空头市价信号的快捷函数。"""
     return Signal(
         type="short",
         bar_index=idx,
@@ -95,12 +95,12 @@ def _sig_short(idx: int, entry: float, sl: float, tp: float) -> Signal:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 1 — Smoke test
+# 1 — 冒烟测试
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestSmokeRun:
-    """Minimal sanity checks — engine runs without errors."""
+    """最小化健全性检查——引擎无错误运行。"""
 
     def test_runs_without_errors(self) -> None:
         n = 20
@@ -114,7 +114,7 @@ class TestSmokeRun:
         assert result.final_balance == pytest.approx(10000.0)
 
     def test_runs_with_trivial_long_signal(self) -> None:
-        """A long signal that fills on the very next bar."""
+        """一个在下一根K线立即成交的多头信号。"""
         n = 10
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
 
@@ -127,25 +127,25 @@ class TestSmokeRun:
         data = _make_data(n, high=high, low=low, close=close)
         sig = _sig_long(idx=1, entry=103.0, sl=100.0, tp=110.0)
         result = run_backtest(data, [sig], cfg)
-        # BST placed at bar 1, price=103.0; bar 2 high=106 >= 103 → filled.
-        # TP at 110 hit at bar 6 (high=110 >= 110).
+        # BST在第1根K线挂单，价格=103.0；第2根K线最高价=106 >= 103 → 成交。
+        # 止盈110在第6根K线触发（最高价=110 >= 110）。
         assert len(result.trades) >= 1
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 2 — Single long trade lifecycle
+# 2 — 单笔多头交易生命周期
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestLongTradeLifecycle:
-    """Signal → BST placement → BST fill → TP hit → trade recorded."""
+    """信号→BST挂单→BST成交→止盈触发→交易记录。"""
 
     def test_long_bst_fill_then_tp(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1,
                               "pending_order_expiry_bars": 5})
 
         n = 12
-        # Prices trend up gently
+        # 价格温和上涨
         high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
                          105.0, 106.0, 107.0, 108.0, 109.0,
                          110.0, 111.0], dtype=np.float64)
@@ -154,7 +154,7 @@ class TestLongTradeLifecycle:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Signal at bar 2: BST at 103.5, SL at 100.0, TP at 108.0
+        # 第2根K线的信号：BST在103.5，止损在100.0，止盈在108.0
         sig = _sig_long(idx=2, entry=103.5, sl=100.0, tp=108.0)
 
         result = run_backtest(data, [sig], cfg)
@@ -165,19 +165,19 @@ class TestLongTradeLifecycle:
         assert t.entry_price == pytest.approx(103.5)
         assert t.exit_price == pytest.approx(108.0)
         assert t.exit_reason == "take_profit"
-        # BST fills when high[i] >= 103.5 → bar 3 high=103.0? No. Bar 4: 104>=103.5 ✓
-        # TP hit when high[i] >= 108.0 → bar 8: 108>=108 ✓
+        # BST在high[i] >= 103.5时成交→第3根K线最高价=103.0？否。第4根K线：104>=103.5 ✓
+        # 止盈在high[i] >= 108.0时触发→第8根K线：108>=108 ✓
         assert t.entry_bar == 4
         assert t.exit_bar == 8
-        # PnL: (108 - 103.5) * 0.1 * 100 = 45.0
+        # 盈亏：(108 - 103.5) * 0.1 * 100 = 45.0
         assert t.pnl == pytest.approx(45.0)
 
     def test_long_bst_fill_then_sl(self) -> None:
-        """Long BST fills, price reverses, SL hit."""
+        """多头BST成交后价格反转，触发止损。"""
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
 
         n = 10
-        # Price rises then falls
+        # 价格先涨后跌
         high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
                          103.0, 102.0, 101.0, 100.0, 99.0],
                         dtype=np.float64)
@@ -188,7 +188,7 @@ class TestLongTradeLifecycle:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Signal bar 2: BST at 103.0, SL 99.0, TP 110.0
+        # 第2根K线的信号：BST在103.0，止损99.0，止盈110.0
         sig = _sig_long(idx=2, entry=103.0, sl=99.0, tp=110.0)
         result = run_backtest(data, [sig], cfg)
 
@@ -196,25 +196,25 @@ class TestLongTradeLifecycle:
         t = result.trades[0]
         assert t.direction == "long"
         assert t.exit_reason == "stop_loss"
-        # BST fills at bar 3 (high=103 >= 103), SL hit at bar 7 (low=98 <= 99)
+        # BST在第3根K线成交（最高价=103 >= 103），止损在第7根K线触发（最低价=98 <= 99）
         assert t.entry_bar == 3
         assert t.exit_bar == 7
         assert t.exit_price == pytest.approx(99.0)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 3 — Single short trade lifecycle
+# 3 — 单笔空头交易生命周期
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestShortTradeLifecycle:
-    """Signal → market entry → SL/TP hit → trade recorded."""
+    """信号→市价入场→止损/止盈触发→交易记录。"""
 
     def test_short_market_entry_then_sl(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
 
         n = 10
-        # Price drops then spikes up
+        # 价格先跌后涨
         high = np.array([100.0, 101.0, 100.0, 99.0, 98.0,
                          99.0, 100.0, 102.0, 103.0, 104.0],
                         dtype=np.float64)
@@ -225,7 +225,7 @@ class TestShortTradeLifecycle:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Short signal at bar 2: enter at close[2]=99.0, SL=101.0, TP=93.0
+        # 第2根K线的空头信号：以close[2]=99.0入场，止损=101.0，止盈=93.0
         sig = _sig_short(idx=2, entry=close[2], sl=101.0, tp=93.0)
         result = run_backtest(data, [sig], cfg)
 
@@ -234,34 +234,34 @@ class TestShortTradeLifecycle:
         assert t.direction == "short"
         assert t.entry_price == pytest.approx(close[2])
         assert t.entry_bar == 2
-        # Bar 4: trailing tightened SL from 101→100 (high=97→sl=99→min(99,101)=99; wait slow down)
-        # Bar 3: high=99→sl=99+2=101→min(101,101)=101. Bar 4: high=98→sl=98+2=100→min(100,101)=100.
-        # Bar 6: high=100 >= 100 → SL hit at 100. exit_bar=6
+        # 第4根K线：追踪止损从101收紧到100（最高价=97→止损=99→min(99,101)=99；等等慢点）
+        # 第3根K线：最高价=99→止损=99+2=101→min(101,101)=101。第4根K线：最高价=98→止损=98+2=100→min(100,101)=100。
+        # 第6根K线：最高价=100 >= 100 → 止损在100触发。exit_bar=6
         assert t.exit_bar == 6
         assert t.exit_price == pytest.approx(100.0)
         assert t.exit_reason == "stop_loss"
-        # PnL: (99.0 - 100.0) * 0.1 * 100 = -10.0
+        # 盈亏：(99.0 - 100.0) * 0.1 * 100 = -10.0
         assert t.pnl == pytest.approx(-10.0)
 
     def test_short_market_entry_then_tp(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
 
         n = 10
-        # Price drops steadily
+        # 价格持续下跌
         high = np.full(n, 100.0, dtype=np.float64)
         low = np.full(n, 99.0, dtype=np.float64)
         close = np.full(n, 99.5, dtype=np.float64)
-        # Override for TP hit
+        # 覆盖以触发止盈
         high[:] = 100.0
         low[:] = 99.0
-        # Make bar 8 trigger TP
+        # 让第8根K线触发止盈
         low[8] = 92.0
         high[8] = 95.0
         close[8] = 93.0
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Short signal at bar 3: enter at close[3]=99.5, SL=102.0, TP=93.0
+        # 第3根K线的空头信号：以close[3]=99.5入场，止损=102.0，止盈=93.0
         sig = _sig_short(idx=3, entry=close[3], sl=102.0, tp=93.0)
         result = run_backtest(data, [sig], cfg)
 
@@ -271,24 +271,24 @@ class TestShortTradeLifecycle:
         assert t.exit_reason == "take_profit"
         assert t.exit_bar == 8
         assert t.exit_price == pytest.approx(93.0)
-        # PnL: (99.5 - 93.0) * 0.1 * 100 = 65.0
+        # 盈亏：(99.5 - 93.0) * 0.1 * 100 = 65.0
         assert t.pnl == pytest.approx(65.0)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 4 — BST expiry
+# 4 — BST过期
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestBstExpiry:
-    """Buy Stop orders expire after ``pending_order_expiry_bars``."""
+    """Buy Stop订单在``pending_order_expiry_bars``根K线后过期。"""
 
     def test_bst_expires(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1,
                               "pending_order_expiry_bars": 3})
 
         n = 10
-        # Price never reaches the BST level
+        # 价格从未达到BST水平
         high = np.array([100.0, 101.0, 102.0, 102.5, 102.8,
                          103.0, 103.2, 103.4, 103.6, 103.8],
                         dtype=np.float64)
@@ -297,17 +297,17 @@ class TestBstExpiry:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Signal bar 2: BST at 110.0 (way above market)
+        # 第2根K线的信号：BST在110.0（远高于市价）
         sig = _sig_long(idx=2, entry=110.0, sl=105.0, tp=120.0)
         result = run_backtest(data, [sig], cfg)
 
-        # BST placed bar 2, expiry_bars=3 → expires at bar 2+3=5 < i
-        # i=6: 2+3=5 < 6 → cancelled. No fill ever.
+        # BST在第2根K线挂单，过期K线数=3 → 在第2+3=5根K线过期
+        # i=6: 2+3=5 < 6 → 取消。始终未成交。
         assert len(result.trades) == 0
         assert result.final_balance == pytest.approx(10000.0)
 
     def test_bst_fills_before_expiry(self) -> None:
-        """BST fills on the bar exactly at the expiry boundary."""
+        """BST恰好在过期边界K线处成交。"""
         cfg = _make_cfg(risk={"pending_order_expiry_bars": 3})
 
         n = 10
@@ -319,35 +319,35 @@ class TestBstExpiry:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Signal bar 2: BST at 105.5
-        # Bar 5: high=105 >= 105.5? No. Bar 6: high=106 >= 105.5 ✓ → fills before bar 7
+        # 第2根K线的信号：BST在105.5
+        # 第5根K线：最高价=105 >= 105.5？否。第6根K线：最高价=106 >= 105.5 ✓ → 在第7根K线前成交
         sig = _sig_long(idx=2, entry=105.5, sl=100.0, tp=150.0)
         result = run_backtest(data, [sig], cfg)
 
         assert len(result.trades) == 1
         t = result.trades[0]
-        # BST bar=2, price bar 2 is 102. expiry: 2+3=5, so bar 6: 5<6 → would expire.
-        # But bar 6 high=106 >= 105.5, so BST fills at bar 6 BEFORE expiry check.
-        # Wait, the order is: (a) BST fill → (b) expiry check.
-        # bar 6: step (a) high=106 >= 105.5 → fill! BST cleared.
-        # bar 7: no BST to expire.
+        # BST K线=2，第2根K线价格是102。过期：2+3=5，所以第6根K线：5<6 → 会过期。
+        # 但第6根K线最高价=106 >= 105.5，所以BST在第6根K线过期检查前成交。
+        # 等等，顺序是：(a) BST成交 → (b) 过期检查。
+        # 第6根K线：步骤(a)最高价=106 >= 105.5 → 成交！BST已清除。
+        # 第7根K线：没有BST需要过期。
         assert t.entry_bar == 6
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 5 — Long trailing stop
+# 5 — 多头追踪止损
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestLongTrailingStop:
-    """Long trailing stop: ATR-based, ratchets UP, triggers on reversal."""
+    """多头追踪止损：基于ATR，向上收紧，反转时触发。"""
 
     def test_long_trailing_stop_ratchets_then_hit(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1},
                         atr={"long_trail_multiplier": 2.0})
 
         n = 10
-        # Price rises then drops
+        # 价格先涨后跌
         high = np.array([100.0, 101.0, 102.0, 104.0, 106.0,
                          107.0, 108.0, 104.0, 103.0, 102.0],
                         dtype=np.float64)
@@ -360,30 +360,30 @@ class TestLongTrailingStop:
         data = _make_data(n, high=high, low=low, close=close,
                           atr_short=atr_short)
 
-        # Long enters at bar 2 via BST that fills on bar 3.
-        # But for simplicity, use market entry at bar 2 to test trailing directly.
-        # Wait — long can only be buy_stop. Let the BST fill at price 102,
-        # then the trailing logic runs.
+        # 多头在第2根K线通过BST入场，在第3根K线成交。
+        # 为简化，使用第2根K线的市价入场直接测试追踪止损。
+        # 等等——多头只能是buy_stop。让BST以价格102成交，
+        # 然后追踪逻辑运行。
         sig = _sig_long(idx=1, entry=101.5, sl=98.0, tp=120.0)
         result = run_backtest(data, [sig], cfg)
 
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.direction == "long"
-        # BST at bar 1, fills bar 2: high[2]=102 >= 101.5
-        # Bar 2 entry. Then:
-        # Bar 3: low=101, atr=2 → 101-4=97 < 98 → SL stays 98
-        # Bar 4: low=103, atr=2 → 103-4=99 > 98 → SL ratchets to 99
-        # Bar 5: low=105, atr=2 → 105-4=101 > 99 → SL ratchets to 101
-        # Bar 6: low=106, atr=2 → 106-4=102 > 101 → SL ratchets to 102
-        # Bar 7: low=107, atr=2 → 107-4=103 > 102 → SL ratchets to 103
-        # Bar 7: low=97 <= 103 → trailing stop hit! exit at SL=103
+        # BST在第1根K线挂单，第2根K线成交：high[2]=102 >= 101.5
+        # 第2根K线入场。然后：
+        # 第3根K线：最低价=101, atr=2 → 101-4=97 < 98 → 止损保持在98
+        # 第4根K线：最低价=103, atr=2 → 103-4=99 > 98 → 止损收紧到99
+        # 第5根K线：最低价=105, atr=2 → 105-4=101 > 99 → 止损收紧到101
+        # 第6根K线：最低价=106, atr=2 → 106-4=102 > 101 → 止损收紧到102
+        # 第7根K线：最低价=107, atr=2 → 107-4=103 > 102 → 止损收紧到103
+        # 第7根K线：最低价=97 <= 103 → 追踪止损触发！在止损=103退出
         assert t.exit_reason == "stop_loss"
         assert t.exit_bar == 7
         assert t.exit_price == pytest.approx(103.0)
 
     def test_long_trailing_stop_never_widens(self) -> None:
-        """After the long trailing SL tightens, it never moves back down."""
+        """多头追踪止损收紧后，永不下移。"""
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1},
                         atr={"long_trail_multiplier": 2.0})
 
@@ -405,34 +405,34 @@ class TestLongTrailingStop:
 
         assert len(result.trades) == 1
         t = result.trades[0]
-        # BST fills bar 2, then:
-        # Bar 4: low=103 → SL ratchets from 98 to 99
-        # Bar 5: low=102 → new=98 < 99, stays at 99
-        # Bar 6-9: low keeps dropping, but SL stays at 99
-        # Bar 9: low=97 <= 99 → SL hit at 99
-        # Actually bar 9: low[8]=98? Let me check indices...
-        # Bar 8 (index 8): low=98 <= 99 → SL hit! exit bar=8
+        # BST在第2根K线成交，然后：
+        # 第4根K线：最低价=103 → 止损从98收紧到99
+        # 第5根K线：最低价=102 → 新值=98 < 99，保持在99
+        # 第6-9根K线：最低价持续下跌，但止损保持在99
+        # 第9根K线：最低价=97 <= 99 → 止损在99触发
+        # 实际上第9根K线：low[8]=98？让我检查索引...
+        # 第8根K线（索引8）：最低价=98 <= 99 → 止损触发！退出K线=8
         assert t.exit_reason == "stop_loss"
-        # The SL should never have widened from 99
-        # So exit_price should be near 99 (before any widening)
+        # 止损不应从99扩大
+        # 因此exit_price应接近99（在扩大之前）
         assert t.exit_price <= 99.1
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 6 — Short trailing stop
+# 6 — 空头追踪止损
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestShortTrailingStop:
-    """Short trailing stop: fixed-point, ratchets DOWN, triggers on reversal."""
+    """空头追踪止损：固定点数，向下收紧，反转时触发。"""
 
     def test_short_trailing_stop_ratchets_then_hit(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1,
                               "short_fixed_trail_points": 200})
-        # 200 pts × 0.01 = $2.00 trailing distance
+        # 200点 × 0.01 = 2.00美元追踪距离
 
         n = 10
-        # Price drops then spikes up
+        # 价格先跌后涨
         high = np.array([100.0, 99.0, 98.0, 97.0, 96.0,
                          95.0, 96.0, 98.0, 99.0, 100.0],
                         dtype=np.float64)
@@ -443,23 +443,23 @@ class TestShortTrailingStop:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Short market entry at bar 1: close=98.5, SL=102.0, TP=90.0
+        # 第1根K线的空头市价入场：收盘价=98.5，止损=102.0，止盈=90.0
         sig = _sig_short(idx=1, entry=close[1], sl=102.0, tp=90.0)
         result = run_backtest(data, [sig], cfg)
 
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.direction == "short"
-        # Entry bar 1 at close[1]=98.5
-        # Bar 2: high=98 → new_sl=98+2=100 → min(100,102)=100 ✓ tightens
-        # Bar 3: high=97 → new_sl=97+2=99 → min(99,100)=99 ✓ tightens
-        # Bar 4: high=96 → 96+2=98 → min(98,99)=98 ✓ tightens
-        # Bar 5: high=95 → 95+2=97 → min(97,98)=97 ✓ tightens
-        # Bar 6: high=96 → 96+2=98 → min(98,97)=97 (doesn't widen)
-        # Bar 8: high=98 → 98+2=100 → min(100,97)=97 (doesn't widen)
-        # Bar 9: high=99 → SL still 97? No, check: high[9]=99, new=101, min=97.
-        # But wait, exit happens when high[i] >= sl. sl is at 97.
-        # Bar 7 (idx 7): high=98 >= 97 → SL hit! exit at 97
+        # 入场K线1，close[1]=98.5
+        # 第2根K线：最高价=98 → 新止损=98+2=100 → min(100,102)=100 ✓ 收紧
+        # 第3根K线：最高价=97 → 新止损=97+2=99 → min(99,100)=99 ✓ 收紧
+        # 第4根K线：最高价=96 → 96+2=98 → min(98,99)=98 ✓ 收紧
+        # 第5根K线：最高价=95 → 95+2=97 → min(97,98)=97 ✓ 收紧
+        # 第6根K线：最高价=96 → 96+2=98 → min(98,97)=97（不扩大）
+        # 第8根K线：最高价=98 → 98+2=100 → min(100,97)=97（不扩大）
+        # 第9根K线：最高价=99 → 止损还在97？不，检查：high[9]=99, 新值=101, min=97。
+        # 但等等，当high[i] >= sl时退出。sl是97。
+        # 第7根K线（索引7）：最高价=98 >= 97 → 止损触发！以97退出
         assert t.exit_reason == "stop_loss"
         assert t.exit_price == pytest.approx(97.0)
 
@@ -475,31 +475,31 @@ class TestShortTrailingStop:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Entry bar 1, close=98.75, SL=105.0 (wide), TP=88.0
+        # 入场K线1，close=98.75，止损=105.0（宽），止盈=88.0
         sig = _sig_short(idx=1, entry=close[1], sl=105.0, tp=88.0)
         result = run_backtest(data, [sig], cfg)
 
-        # After entry, trailing tightens: bar 2 high=96→sl=98, bar 3 high=97→sl=99...
-        # But bar 3 high=97→sl=99 > 98? no → stays at 98
-        # Eventually high[7]=101 → SL at 98? Check if 101 >= 98 → yes, exit bar 7
+        # 入场后，追踪收紧：第2根K线最高价=96→止损=98，第3根K线最高价=97→止损=99...
+        # 但第3根K线最高价=97→止损=99 > 98？否→保持在98
+        # 最终high[7]=101 → 止损在98？检查101 >= 98 → 是，第7根K线退出
         assert len(result.trades) >= 1
         t = result.trades[0]
         assert t.exit_reason == "stop_loss"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 7 — TP checked before SL on same bar
+# 7 — 同一K线上止盈优先于止损
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestTpBeforeSl:
-    """On a gap bar where both TP and SL are hit, TP wins."""
+    """在同时触碰到止盈和止损的跳空K线上，止盈优先。"""
 
     def test_long_tp_wins_over_sl_on_same_bar(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
 
         n = 8
-        # Steady prices, then a huge gap bar that spans both TP and SL
+        # 价格平稳，然后一根同时跨越止盈和止损的巨大跳空K线
         high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
                          115.0, 106.0, 107.0], dtype=np.float64)
         low = np.array( [99.0, 100.0, 101.0, 102.0, 103.0,
@@ -508,13 +508,13 @@ class TestTpBeforeSl:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Long at bar 2: entry=102.5, SL=100.0, TP=110.0
+        # 第2根K线的多头信号：入场=102.5，止损=100.0，止盈=110.0
         sig = _sig_long(idx=1, entry=101.5, sl=96.0, tp=110.0)
         result = run_backtest(data, [sig], cfg)
 
-        # BST fills bar 2 (high=102>=101.5). Then:
-        # Bar 4: TP=110, SL still at initial. neither hit.
-        # Bar 5: high=115 >= 110 (TP!), low=80 <= SL. TP checked first → TP hit.
+        # BST第2根K线成交（最高价=102>=101.5）。然后：
+        # 第4根K线：止盈=110，止损仍为初始值。均未触发。
+        # 第5根K线：最高价=115 >= 110（止盈！），最低价=80 <= 止损。止盈先检查→止盈触发。
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.exit_reason == "take_profit"
@@ -524,7 +524,7 @@ class TestTpBeforeSl:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
 
         n = 8
-        # Huge gap down
+        # 巨大的向下跳空
         high = np.array([100.0, 99.0, 105.0, 98.0, 97.0,
                          96.0, 95.0, 94.0], dtype=np.float64)
         low = np.array( [99.0, 98.0, 80.0, 97.0, 96.0,
@@ -533,12 +533,12 @@ class TestTpBeforeSl:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Short entry at bar 1: close=98.5, SL=102.0, TP=90.0
+        # 第1根K线的空头入场：收盘价=98.5，止损=102.0，止盈=90.0
         sig = _sig_short(idx=1, entry=close[1], sl=102.0, tp=90.0)
         result = run_backtest(data, [sig], cfg)
 
-        # Bar 2 gap: high=105 >= 102 (SL!) and low=80 <= 90 (TP!)
-        # TP checked first → TP wins
+        # 第2根K线跳空：最高价=105 >= 102（止损！）且最低价=80 <= 90（止盈！）
+        # 止盈先检查→止盈胜出
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.exit_reason == "take_profit"
@@ -546,12 +546,12 @@ class TestTpBeforeSl:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 8 — End-of-data force close
+# 8 — 数据结束强制平仓
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestEndOfDataForceClose:
-    """Position open at end of data → force close at last close price."""
+    """数据结束时持仓未平→以最后收盘价强制平仓。"""
 
     def test_long_closes_at_end_of_data(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
@@ -560,14 +560,14 @@ class TestEndOfDataForceClose:
         high = np.full(n, 105.0, dtype=np.float64)
         low = np.full(n, 95.0, dtype=np.float64)
         close = np.full(n, 100.0, dtype=np.float64)
-        # Make last close higher
+        # 使最后收盘价更高
         close[-1] = 110.0
         high[-1] = 111.0
         low[-1] = 109.0
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Long BST fills bar 2, TP far away, never hit
+        # 多头BST第2根K线成交，止盈很远，从未触发
         sig = _sig_long(idx=1, entry=100.5, sl=90.0, tp=200.0)
         result = run_backtest(data, [sig], cfg)
 
@@ -577,9 +577,9 @@ class TestEndOfDataForceClose:
         assert t.exit_reason == "end_of_data"
         assert t.exit_bar == n - 1
         assert t.exit_price == pytest.approx(110.0)
-        # PnL: (110 - 100.5) * 0.1 * 100 = 95.0
+        # 盈亏：(110 - 100.5) * 0.1 * 100 = 95.0
         assert t.pnl == pytest.approx(95.0)
-        # Balance: 10000 + 95 = 10095
+        # 余额：10000 + 95 = 10095
         assert result.final_balance == pytest.approx(10095.0)
 
     def test_short_closes_at_end_of_data(self) -> None:
@@ -593,7 +593,7 @@ class TestEndOfDataForceClose:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Short entry bar 2, SL far away, never hit
+        # 第2根K线的空头入场，止损很远，从未触发
         sig = _sig_short(idx=2, entry=close[2], sl=150.0, tp=50.0)
         result = run_backtest(data, [sig], cfg)
 
@@ -603,17 +603,17 @@ class TestEndOfDataForceClose:
         assert t.exit_reason == "end_of_data"
         assert t.exit_bar == n - 1
         assert t.exit_price == pytest.approx(95.0)
-        # PnL: (100 - 95) * 0.1 * 100 = 50.0
+        # 盈亏：(100 - 95) * 0.1 * 100 = 50.0
         assert t.pnl == pytest.approx(50.0)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 9 — No new signal processed while position is open
+# 9 — 持仓期间不处理新信号
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestSinglePositionConstraint:
-    """One position at a time — subsequent signals are ignored."""
+    """一次只能有一个仓位——后续信号被忽略。"""
 
     def test_second_signal_ignored_while_long_open(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
@@ -625,7 +625,7 @@ class TestSinglePositionConstraint:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Wide SL/TP so the first position is never stopped out during the test window
+        # 宽止损/止盈，使第一个仓位在测试窗口内永不触发
         sigs = [
             _sig_long(idx=2, entry=101.0, sl=50.0, tp=200.0),
             _sig_short(idx=4, entry=100.0, sl=150.0, tp=50.0),
@@ -633,8 +633,8 @@ class TestSinglePositionConstraint:
         ]
         result = run_backtest(data, sigs, cfg)
 
-        # Only the first signal (long at bar 2, BST fills bar 3) creates a trade.
-        # The others are ignored because position is open throughout.
+        # 只有第一个信号（第2根K线的多头，BST第3根K线成交）创建交易。
+        # 其他信号被忽略，因为整个过程中仓位一直存在。
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.direction == "long"
@@ -661,15 +661,15 @@ class TestSinglePositionConstraint:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 10 — PnL calculation correctness
+# 10 — 盈亏计算正确性
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestPnlCalculation:
-    """XAUUSD: 1 lot = 100 oz.  PnL = Δprice × lot_size × 100."""
+    """XAUUSD：1手=100盎司。盈亏=Δ价格×手数×100。"""
 
     def test_long_pnl_one_dollar_move_one_lot(self) -> None:
-        """Long with 1.0 lot: $1 move = $100 PnL."""
+        """多头1.0手：价格变动1美元=100美元盈亏。"""
         cfg = _make_cfg(risk={"fixed_lot_size": 1.0})
 
         n = 8
@@ -680,11 +680,11 @@ class TestPnlCalculation:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Wide SL so it survives to end-of-data
+        # 宽止损使其存活到数据结束
         sig = _sig_long(idx=2, entry=100.0, sl=50.0, tp=200.0)
         result = run_backtest(data, [sig], cfg)
 
-        # End of data close at 101.0
+        # 数据结束时的收盘价为101.0
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.exit_reason == "end_of_data"
@@ -692,7 +692,7 @@ class TestPnlCalculation:
         assert result.final_balance == pytest.approx(10100.0)
 
     def test_short_pnl_one_dollar_move_one_lot(self) -> None:
-        """Short with 1.0 lot: $1 move down = $100 PnL."""
+        """空头1.0手：价格下跌1美元=100美元盈亏。"""
         cfg = _make_cfg(risk={"fixed_lot_size": 1.0})
 
         n = 8
@@ -713,7 +713,7 @@ class TestPnlCalculation:
         assert t.pnl == pytest.approx(100.0)
 
     def test_pnl_scales_with_lot_size(self) -> None:
-        """0.2 lots = 2× the PnL of 0.1 lots for same price move."""
+        """对于相同的价格变动，0.2手的盈亏是0.1手的2倍。"""
         cfg_01 = _make_cfg(risk={"fixed_lot_size": 0.1})
         cfg_02 = _make_cfg(risk={"fixed_lot_size": 0.2})
 
@@ -734,12 +734,12 @@ class TestPnlCalculation:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 11 — Equity curve recorded for every bar
+# 11 — 每根K线记录权益曲线
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestEquityCurve:
-    """Equity curve has one entry per bar with correct fields."""
+    """权益曲线每根K线有一条记录，包含正确的字段。"""
 
     def test_equity_curve_length_matches_data(self) -> None:
         n = 15
@@ -762,8 +762,8 @@ class TestEquityCurve:
             assert pt["position"] in ("none", "long", "short")
 
     def test_equity_reflects_unrealized_pnl(self) -> None:
-        """When a long position is open and price is above entry,
-        equity should exceed the cash balance."""
+        """当多头持仓开启且价格高于入场价时，
+        权益应超过现金余额。"""
         cfg = _make_cfg(risk={"fixed_lot_size": 1.0})
 
         n = 8
@@ -774,19 +774,19 @@ class TestEquityCurve:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Long BST fills at bar 2
+        # 多头BST在第2根K线成交
         sig = _sig_long(idx=1, entry=100.0, sl=90.0, tp=200.0)
         result = run_backtest(data, [sig], cfg)
 
-        # Bars 3-6: unrealized PnL = (105 - 100) * 1 * 100 = 500
-        # Bar 7 (last): closed by end-of-data, position="none"
+        # 第3-6根K线：未实现盈亏 = (105 - 100) * 1 * 100 = 500
+        # 第7根K线（最后）：数据结束强制平仓，position="none"
         for i in range(3, n - 1):
             pt = result.equity_curve[i]
             assert pt["equity"] == pytest.approx(10500.0)
             assert pt["position"] == "long"
 
     def test_drawdown_calculated(self) -> None:
-        """Drawdown should be >= 0 and increase when equity drops."""
+        """回撤应>=0，当权益下降时增加。"""
         n = 10
         data = _make_data(n)
         sig = _sig_long(idx=2, entry=101.0, sl=98.0, tp=105.0)
@@ -797,7 +797,7 @@ class TestEquityCurve:
             assert pt["drawdown"] <= 1.0
 
     def test_position_label_changes(self) -> None:
-        """Position label should reflect current state."""
+        """仓位标签应反映当前状态。"""
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
 
         n = 10
@@ -810,22 +810,22 @@ class TestEquityCurve:
 
         result = run_backtest(data, [sig], cfg)
 
-        # Before bar 3: no position
+        # 第3根K线之前：无仓位
         for i in range(3):
             assert result.equity_curve[i]["position"] == "none"
 
-        # After BST fills at bar 4: long position until end-of-data close at bar n-1
+        # BST在第4根K线成交后：多头持仓直到数据结束在第n-1根K线收盘
         for i in range(4, n - 1):
             assert result.equity_curve[i]["position"] == "long"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 12 — Zero signals: empty trade list, full equity curve
+# 12 — 零信号：空交易列表，完整权益曲线
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestZeroSignals:
-    """No signals → no trades, complete equity curve, balance unchanged."""
+    """无信号→无交易，完整权益曲线，余额不变。"""
 
     def test_zero_signals_empty_trades(self) -> None:
         n = 20
@@ -834,19 +834,19 @@ class TestZeroSignals:
         assert result.trades == []
         assert len(result.equity_curve) == n
         assert result.final_balance == pytest.approx(10000.0)
-        # All equity points at initial capital
+        # 所有权益点均为初始资金
         for pt in result.equity_curve:
             assert pt["equity"] == pytest.approx(10000.0)
             assert pt["position"] == "none"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 13 — Gap open: price jumps past both SL and TP → TP wins
+# 13 — 跳空开盘：价格同时跳过止损和止盈→止盈胜出
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestGapOpenTpWins:
-    """Extreme gap where the bar's range spans past both SL and TP."""
+    """极端跳空，K线范围同时跨越止损和止盈。"""
 
     def test_long_gap_past_both_sl_and_tp(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
@@ -860,12 +860,12 @@ class TestGapOpenTpWins:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Long BST fills bar 2: SL=97, TP=115
+        # 多头BST第2根K线成交：止损=97，止盈=115
         sig = _sig_long(idx=1, entry=101.5, sl=97.0, tp=115.0)
         result = run_backtest(data, [sig], cfg)
 
-        # Bar 5: high=120 >= 115 (TP), low=70 <= 97 (SL)
-        # TP checked first → TP wins
+        # 第5根K线：最高价=120 >= 115（止盈），最低价=70 <= 97（止损）
+        # 止盈先检查→止盈胜出
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.exit_reason == "take_profit"
@@ -882,24 +882,24 @@ class TestGapOpenTpWins:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # Short entry bar 1: close=98.5, SL=105, TP=85
+        # 第1根K线的空头入场：收盘价=98.5，止损=105，止盈=85
         sig = _sig_short(idx=1, entry=close[1], sl=105.0, tp=85.0)
         result = run_backtest(data, [sig], cfg)
 
-        # Bar 3: high=120 >= 105 (SL), low=60 <= 85 (TP)
-        # TP checked first → TP wins
+        # 第3根K线：最高价=120 >= 105（止损），最低价=60 <= 85（止盈）
+        # 止盈先检查→止盈胜出
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.exit_reason == "take_profit"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Additional edge cases
+# 其他边界情况
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestTradeFields:
-    """Verify all fields in a completed Trade are populated correctly."""
+    """验证已完成的交易中所有字段正确填充。"""
 
     def test_trade_has_all_fields(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
@@ -924,7 +924,7 @@ class TestTradeFields:
 
 
 class TestMultipleSignals:
-    """Multiple signals across the dataset — all in chronological order."""
+    """数据集中的多个信号——全部按时间顺序排列。"""
 
     def test_two_consecutive_long_trades(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
@@ -937,9 +937,9 @@ class TestMultipleSignals:
         data = _make_data(n, high=high, low=low, close=close)
 
         sigs = [
-            # First trade: long BST fills, TP hit quickly
+            # 第一笔交易：多头BST成交，止盈快速触发
             _sig_long(idx=2, entry=101.0, sl=97.0, tp=105.0),
-            # Second trade: after first closes, another long
+            # 第二笔交易：第一笔结束后，另一个多头
             _sig_long(idx=12, entry=102.0, sl=98.0, tp=200.0),
         ]
         result = run_backtest(data, sigs, cfg)
@@ -947,15 +947,15 @@ class TestMultipleSignals:
         assert len(result.trades) == 2
         assert result.trades[0].direction == "long"
         assert result.trades[1].direction == "long"
-        # Trades should be in chronological order
+        # 交易应按时间顺序排列
         assert result.trades[0].entry_bar < result.trades[1].entry_bar
 
 
 class TestConfigDriven:
-    """Backtest parameters come from config, not hardcoded."""
+    """回测参数来自配置，而非硬编码。"""
 
     def test_lot_size_from_config(self) -> None:
-        """Changing fixed_lot_size changes PnL proportionally."""
+        """更改fixed_lot_size会按比例改变盈亏。"""
         cfg = _make_cfg(risk={"fixed_lot_size": 0.5})
 
         n = 8
@@ -972,7 +972,7 @@ class TestConfigDriven:
         assert result.trades[0].pnl == pytest.approx(100.0)
 
     def test_expiry_bars_from_config(self) -> None:
-        """Changing pending_order_expiry_bars affects whether BSTs expire."""
+        """更改pending_order_expiry_bars影响BST是否过期。"""
         cfg_short = _make_cfg(risk={"pending_order_expiry_bars": 1})
         cfg_long = _make_cfg(risk={"pending_order_expiry_bars": 10})
 

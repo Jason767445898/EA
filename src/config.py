@@ -1,9 +1,9 @@
-"""YAML config loader with default merging and schema validation.
+"""YAML配置加载器，支持默认值合并与模式验证。
 
-Provides:
-    DEFAULT_CONFIG — authoritative default parameter dict.
-    load_config(filepath)  — load YAML, deep-merge with defaults, validate.
-    _validate_config(config)  — raises ValueError on invalid parameters.
+提供:
+    DEFAULT_CONFIG — 权威默认参数字典。
+    load_config(filepath)  — 加载YAML，与默认值深度合并，验证。
+    _validate_config(config)  — 对无效参数抛出ValueError。
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import yaml
 
 
 # ---------------------------------------------------------------------------
-# DEFAULT_CONFIG — single source of truth for all default values
+# DEFAULT_CONFIG — 所有默认值的单一权威来源
 # ---------------------------------------------------------------------------
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -46,22 +46,22 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 }
 
 # ---------------------------------------------------------------------------
-# Public API
+# 公共API
 # ---------------------------------------------------------------------------
 
 def load_config(filepath: str = "config/default.yaml") -> dict:
-    """Load a YAML config file, deep-merge with DEFAULT_CONFIG, and validate.
+    """加载YAML配置文件，与DEFAULT_CONFIG深度合并，并验证。
 
-    Args:
-        filepath: Path to the YAML configuration file.
-                  Defaults to ``config/default.yaml``.
+    参数:
+        filepath: YAML配置文件的路径。
+                  默认为 ``config/default.yaml``。
 
-    Returns:
-        A validated configuration dictionary with all keys present.
+    返回:
+        经过验证的配置字典，包含所有键。
 
-    Raises:
-        FileNotFoundError: If *filepath* does not exist.
-        ValueError:        If the merged config fails validation.
+    抛出:
+        FileNotFoundError: 如果*filepath*不存在。
+        ValueError:        如果合并后的配置验证失败。
     """
     with open(filepath, "r") as fh:
         user_cfg: dict = yaml.safe_load(fh) or {}
@@ -72,33 +72,33 @@ def load_config(filepath: str = "config/default.yaml") -> dict:
 
 
 def _validate_config(config: dict) -> None:
-    """Validate *config* in-place, raising ``ValueError`` on invalid values."""
+    """原地验证*config*，对无效值抛出``ValueError``。"""
 
     # ------------------------------------------------------------------
-    # Helper predicates
+    # 辅助谓词
     # ------------------------------------------------------------------
     def _fail(name: str, msg: str) -> None:
-        raise ValueError(f"Invalid config: {name} {msg}")
+        raise ValueError(f"配置无效: {name} {msg}")
 
     def _must_be_positive(val: object, name: str) -> None:
         if not isinstance(val, (int, float)):
-            _fail(name, f"must be numeric, got {type(val).__name__}")
+            _fail(name, f"必须是数字，实际为 {type(val).__name__}")
         if val <= 0:
-            _fail(name, f"must be > 0, got {val}")
+            _fail(name, f"必须 > 0，实际为 {val}")
 
     def _must_be_int(val: object, name: str) -> None:
-        # Allow floats that represent whole numbers (e.g. 14.0)
+        # 允许表示整数的浮点数（例如14.0）
         if isinstance(val, float) and val == int(val):
             return
         if not isinstance(val, int):
-            _fail(name, f"must be an integer, got {type(val).__name__} ({val})")
+            _fail(name, f"必须是整数，实际为 {type(val).__name__} ({val})")
 
     def _must_be_bool(val: object, name: str) -> None:
         if not isinstance(val, bool):
-            _fail(name, f"must be a boolean, got {type(val).__name__} ({val})")
+            _fail(name, f"必须是布尔值，实际为 {type(val).__name__} ({val})")
 
     # ------------------------------------------------------------------
-    # ATR
+    # ATR验证
     # ------------------------------------------------------------------
     atr = config.get("atr", {})
     for period_key in ("short_period", "long_period"):
@@ -109,17 +109,17 @@ def _validate_config(config: dict) -> None:
         _must_be_positive(atr.get(float_key, 0), f"atr.{float_key}")
 
     # ------------------------------------------------------------------
-    # PSAR
+    # PSAR验证
     # ------------------------------------------------------------------
     psar = config.get("psar", {})
     _must_be_positive(psar.get("step", 0), "psar.step")
     _must_be_positive(psar.get("maximum", 0), "psar.maximum")
 
     if psar.get("step", 0) >= psar.get("maximum", 0):
-        _fail("psar.step", f"({psar['step']}) must be < psar.maximum ({psar['maximum']})")
+        _fail("psar.step", f"({psar['step']}) 必须小于 psar.maximum ({psar['maximum']})")
 
     # ------------------------------------------------------------------
-    # MACD
+    # MACD验证
     # ------------------------------------------------------------------
     macd = config.get("macd", {})
     for int_key in ("fast", "slow", "signal"):
@@ -127,7 +127,7 @@ def _validate_config(config: dict) -> None:
         _must_be_int(macd.get(int_key, 0), f"macd.{int_key}")
 
     # ------------------------------------------------------------------
-    # Risk
+    # 风险验证
     # ------------------------------------------------------------------
     risk = config.get("risk", {})
 
@@ -146,15 +146,15 @@ def _validate_config(config: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# 内部辅助函数
 # ---------------------------------------------------------------------------
 
 def _deep_merge(base: dict, override: dict) -> dict:
-    """Recursively merge *override* into *base* (mutates *base*).
+    """递归地将*override*合并到*base*中（会修改*base*）。
 
-    For keys present in both *base* and *override*:
-      - If both values are dicts, recurse.
-      - Otherwise *override* wins.
+    对于同时在*base*和*override*中存在的键:
+      - 如果两个值都是字典，则递归合并。
+      - 否则*override*的值胜出。
     """
     for key in override:
         if key in base and isinstance(base[key], dict) and isinstance(override[key], dict):

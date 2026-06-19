@@ -1,8 +1,8 @@
 """
-Tests for the reporting module (src/reporting.py).
+报表模块的测试（src/reporting.py）。
 
-Covers: summary computation (mixed, zero, all-win, all-loss, single-trade),
-CSV generation for trades and equity, plot generation, and print formatting.
+覆盖范围：摘要计算（混合、零、全赢、全亏、单笔交易）、
+交易和权益CSV生成、图表生成和打印格式化。
 """
 
 from __future__ import annotations
@@ -23,11 +23,11 @@ from src.reporting import (
     print_summary,
 )
 
-matplotlib.use("Agg")  # headless backend for CI/headless environments
+matplotlib.use("Agg")  # 无头后端，适用于CI/无头环境
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Helpers
+# 辅助函数
 # ═══════════════════════════════════════════════════════════════════════════
 
 
@@ -41,7 +41,7 @@ def _trade(
     exit_price: float = 100.0,
     exit_reason: str = "stop_loss",
 ) -> Trade:
-    """Build a Trade with minimal boilerplate."""
+    """用最少的样板代码构建一个交易。"""
     return Trade(
         direction=direction,
         entry_time=np.datetime64("2020-01-01T00:00") + entry_bar,
@@ -56,12 +56,12 @@ def _trade(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 1 — Mixed trades
+# 1 — 混合交易
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestComputeSummaryMixed:
-    """Verify every metric with a small set of trades and an equity curve."""
+    """用少量交易和一条权益曲线验证每个指标。"""
 
     def _make_result(self) -> BacktestResult:
         trades = [
@@ -138,12 +138,12 @@ class TestComputeSummaryMixed:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 2 — Zero trades
+# 2 — 零交易
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestComputeSummaryZeroTrades:
-    """No trades → all metrics are zero/neutral."""
+    """无交易→所有指标为零/中性。"""
 
     def _make_result(self) -> BacktestResult:
         equity_curve = [
@@ -176,12 +176,12 @@ class TestComputeSummaryZeroTrades:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 3 — All winning trades
+# 3 — 全部盈利
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestComputeSummaryAllWins:
-    """Every trade wins → profit_factor is infinity."""
+    """每笔交易都盈利→profit_factor为无穷大。"""
 
     def _make_result(self) -> BacktestResult:
         trades = [
@@ -208,12 +208,12 @@ class TestComputeSummaryAllWins:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 4 — All losing trades
+# 4 — 全部亏损
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestComputeSummaryAllLosses:
-    """Every trade loses → profit_factor is zero."""
+    """每笔交易都亏损→profit_factor为零。"""
 
     def _make_result(self) -> BacktestResult:
         trades = [
@@ -240,12 +240,12 @@ class TestComputeSummaryAllLosses:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 5 — Single trade
+# 5 — 单笔交易
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestComputeSummarySingleTrade:
-    """Edge case — exactly one trade."""
+    """边界情况——恰好一笔交易。"""
 
     def _make_result(self) -> BacktestResult:
         trades = [
@@ -278,15 +278,15 @@ class TestComputeSummarySingleTrade:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 6 — Sharpe Ratio
+# 6 — 夏普比率
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestSharpeRatio:
-    """Sharpe: annualised from per-bar % returns, sqrt(8760)."""
+    """夏普比率：从每根K线的百分比收益率年化，sqrt(8760)。"""
 
     def test_flat_equity_curve(self) -> None:
-        """All equity values equal → std=0 → Sharpe=0."""
+        """所有权益值相等→标准差=0→夏普=0。"""
         ec = [
             {"bar_index": i, "equity": 10000.0, "drawdown": 0.0, "position": "none"}
             for i in range(10)
@@ -296,7 +296,7 @@ class TestSharpeRatio:
         assert s["sharpe_ratio"] == pytest.approx(0.0)
 
     def test_known_returns(self) -> None:
-        """Steady 0.1 % per bar → known Sharpe."""
+        """每根K线稳定0.1%→已知夏普比率。"""
         ec = [
             {"bar_index": i, "equity": 10000.0 * (1.001 ** i),
              "drawdown": 0.0, "position": "none"}
@@ -305,21 +305,21 @@ class TestSharpeRatio:
         result = BacktestResult(trades=[], equity_curve=ec, final_balance=10000.0)
         s = compute_summary(result)
 
-        # Each bar: return = 0.001, mean ≈ 0.001, var = 0, std = 0
-        # With tiny floating noise but essentially constant → std ~0 → Sharpe ~0
-        # Actually 1.001**i grows geometrically so returns are not perfectly constant.
-        # Let's just verify it's ≥ 0.
+        # 每根K线：收益率=0.001, 均值≈0.001, 方差=0, 标准差=0
+        # 虽有微小浮点噪声但基本恒定→标准差~0→夏普~0
+        # 实际上1.001**i呈几何增长，所以收益率并非完全恒定。
+        # 只需验证它≥0即可。
         assert s["sharpe_ratio"] >= 0.0
         assert isinstance(s["sharpe_ratio"], float)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 7 — Trade CSV
+# 7 — 交易CSV
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestGenerateTradeCsv:
-    """Trade CSV: correct columns and rows."""
+    """交易CSV：正确的列和行。"""
 
     def test_writes_correct_content(self) -> None:
         trades = [
@@ -338,21 +338,21 @@ class TestGenerateTradeCsv:
             with open(tmp_path) as f:
                 lines = f.read().splitlines()
 
-            # Header row
+            # 标题行
             assert lines[0] == (
                 "direction,entry_time,exit_time,entry_price,exit_price,"
                 "entry_bar,exit_bar,pnl,exit_reason"
             )
-            assert len(lines) == 3  # header + 2 trades
+            assert len(lines) == 3  # 标题行 + 2笔交易
 
-            # Second row (first trade)
+            # 第二行（第一笔交易）
             row1 = lines[1].split(",")
             assert row1[0] == "long"
             assert row1[6] == "5"  # exit_bar
             assert row1[7] == "50.0"  # pnl
             assert row1[8] == "take_profit"
 
-            # Third row (second trade)
+            # 第三行（第二笔交易）
             row2 = lines[2].split(",")
             assert row2[0] == "short"
             assert row2[7] == "-20.0"
@@ -362,12 +362,12 @@ class TestGenerateTradeCsv:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 8 — Equity CSV
+# 8 — 权益CSV
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestGenerateEquityCsv:
-    """Equity CSV: correct columns and rows."""
+    """权益CSV：正确的列和行。"""
 
     def test_writes_correct_content(self) -> None:
         ec = [
@@ -403,12 +403,12 @@ class TestGenerateEquityCsv:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 9 — Plot generation
+# 9 — 图表生成
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestPlotEquity:
-    """Plot saves a non-empty PNG file."""
+    """绘图保存非空的PNG文件。"""
 
     def test_plot_saves_file(self) -> None:
         ec = [
@@ -427,12 +427,12 @@ class TestPlotEquity:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 10 — Print summary
+# 10 — 打印摘要
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestPrintSummary:
-    """print_summary returns a non-empty formatted string."""
+    """print_summary返回非空的格式化字符串。"""
 
     def test_returns_non_empty_string(self) -> None:
         summary = {
@@ -455,12 +455,12 @@ class TestPrintSummary:
         output = print_summary(summary)
         assert isinstance(output, str)
         assert len(output) > 0
-        assert "BACKTEST SUMMARY" in output
+        assert "回测摘要" in output
         assert "5" in output
         assert "12.34" in output
 
     def test_inf_profit_factor(self) -> None:
-        """Profit factor of inf should be formatted without error."""
+        """无穷大的盈亏因子应无错误地格式化。"""
         summary = {
             "total_trades": 3,
             "long_trades": 3,

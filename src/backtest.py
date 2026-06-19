@@ -1,15 +1,14 @@
 """
-Bar-by-bar backtest engine.
+逐K线回测引擎。
 
-Simulates trade execution with pending order mechanics, position
-management, and equity curve tracking.  Pure NumPy — no pandas.
+模拟交易执行，包含挂单机制、仓位管理和权益曲线追踪。纯NumPy — 无pandas。
 
-Design rules:
-  - Bar-by-bar loop in a deterministic, prescribed order.
-  - TP is checked before SL (same bar gap scenarios: TP wins).
-  - One position at a time — no pyramiding, no hedging.
-  - Pending Buy Stop orders expire after *pending_order_expiry_bars*.
-  - All numeric parameters read from the *config* dict.
+设计规则:
+  - 按确定的规定顺序逐K线循环。
+  - 先检查TP再检查SL（同根K线缺口场景：TP优先）。
+  - 一次仅持有一个仓位 — 无金字塔加仓，无对冲。
+  - 买入止损挂单在 *pending_order_expiry_bars* 后过期。
+  - 所有数值参数从 *config* 字典读取。
 """
 
 from __future__ import annotations
@@ -25,25 +24,25 @@ from src.strategy import (
 )
 
 # ---------------------------------------------------------------------------
-# Data types
+# 数据类型
 # ---------------------------------------------------------------------------
 
 
 @dataclass
 class Trade:
-    """A completed round-trip trade.
+    """完成的一轮完整交易。
 
-    Attributes:
-        direction:   ``'long'`` or ``'short'``.
-        entry_time:  Datetime64 of the entry bar.
-        exit_time:   Datetime64 of the exit bar.
-        entry_price: Fill price (dollars).
-        exit_price:  Exit price (dollars).
-        entry_bar:   0-based index of the entry bar.
-        exit_bar:    0-based index of the exit bar.
-        pnl:         Profit/loss in **account dollars** (gross, no commission).
-        exit_reason: ``'stop_loss'``, ``'take_profit'``, ``'trailing_stop'``,
-                     ``'signal_reversal'``, or ``'end_of_data'``.
+    属性:
+        direction:   ``'long'``（多头）或 ``'short'``（空头）。
+        entry_time:  入场K线的Datetime64时间。
+        exit_time:   出场K线的Datetime64时间。
+        entry_price: 成交价格（美元）。
+        exit_price:  出场价格（美元）。
+        entry_bar:   入场K线的基于零的索引。
+        exit_bar:    出场K线的基于零的索引。
+        pnl:         **账户美元**盈亏（毛值，无佣金）。
+        exit_reason: ``'stop_loss'``（止损）、``'take_profit'``（止盈）、``'trailing_stop'``（移动止损）、
+                     ``'signal_reversal'``（信号反转）或 ``'end_of_data'``（数据结束）。
     """
 
     direction: str
@@ -59,13 +58,13 @@ class Trade:
 
 @dataclass
 class BacktestResult:
-    """Aggregate result of a backtest run.
+    """回测运行的汇总结果。
 
-    Attributes:
-        trades:        List of :class:`Trade` records, chronologically ordered.
-        equity_curve:  List of per-bar dicts with keys ``bar_index``,
-                       ``equity``, ``drawdown``, ``position``.
-        final_balance: Ending account balance (initial capital ± sum of PnLs).
+    属性:
+        trades:        按时间顺序排列的 :class:`Trade` 记录列表。
+        equity_curve:  每根K线的字典列表，包含键 ``bar_index``、
+                       ``equity``、``drawdown``、``position``。
+        final_balance: 最终账户余额（初始资金 ± 盈亏总和）。
     """
 
     trades: list[Trade] = field(default_factory=list)
@@ -74,7 +73,7 @@ class BacktestResult:
 
 
 # ---------------------------------------------------------------------------
-# Public API
+# 公共API
 # ---------------------------------------------------------------------------
 
 
@@ -83,24 +82,22 @@ def run_backtest(
     signals: list[Signal],
     config: dict,
 ) -> BacktestResult:
-    """Bar-by-bar backtest engine.
+    """逐K线回测引擎。
 
-    Processes every bar in *data* using the prescribed order (see module
-    docstring).  Signals are consumed as they become actionable.
+    使用规定的顺序处理*data*中的每一根K线（参见模块文档字符串）。
+    信号在变为可执行时被消耗。
 
-    Args:
-        data:    Dict with keys ``'date'``, ``'open'``, ``'high'``,
-                 ``'low'``, ``'close'``, and optionally ``'atr_short'``
-                 (required only for long trailing-stop updates).
-        signals: Pre-generated list of :class:`Signal` objects from
-                 :func:`src.strategy.generate_signals`.
-        config:  Merged configuration dict (see :mod:`src.config`).
+    参数:
+        data:    字典，包含键 ``'date'``、``'open'``、``'high'``、
+                 ``'low'``、``'close'``，以及可选的 ``'atr_short'``
+                 （仅多头移动止损更新时需要）。
+        signals: 来自 :func:`src.strategy.generate_signals` 的预生成的 :class:`Signal` 对象列表。
+        config:  合并后的配置字典（参见 :mod:`src.config`）。
 
-    Returns:
-        A :class:`BacktestResult` with all trades, the equity curve, and
-        the final balance.
+    返回:
+        包含所有交易、权益曲线和最终余额的 :class:`BacktestResult`。
     """
-    # ── unpack arrays ────────────────────────────────────────────────────
+    # ── 解包数组 ────────────────────────────────────────────────────
     dates = data["date"]
     high = data["high"]
     low = data["low"]
@@ -109,23 +106,23 @@ def run_backtest(
 
     n = len(high)
 
-    # ── config extras ────────────────────────────────────────────────────
+    # ── 配置扩展 ────────────────────────────────────────────────────
     lot_size = config["risk"]["fixed_lot_size"]
     expiry_bars = config["risk"]["pending_order_expiry_bars"]
 
-    # ── mutable state ────────────────────────────────────────────────────
+    # ── 可变状态 ────────────────────────────────────────────────────
     balance: float = 10000.0
     position: dict | None = None
     pending_order: dict | None = None
     trades: list[Trade] = []
     equity_curve: list[dict] = []
 
-    # Index signals by their bar_index for O(1) lookup.
+    # 按bar_index索引信号以实现O(1)查找。
     sig_map: dict[int, list[Signal]] = {}
     for s in signals:
         sig_map.setdefault(s.bar_index, []).append(s)
 
-    # ── nested helpers (close over mutable state) ────────────────────────
+    # ── 嵌套辅助函数（闭包捕获可变状态） ────────────────────────
 
     def _open_pos(
         direction: str,
@@ -174,11 +171,11 @@ def run_backtest(
         ))
         position = None
 
-    # ── bar loop ─────────────────────────────────────────────────────────
+    # ── K线循环 ─────────────────────────────────────────────────────────
     peak_equity = balance
 
     for i in range(n):
-        # (a)  Check pending Buy Stop fill
+        # (a) 检查挂单买入止损是否成交
         if pending_order is not None:
             if high[i] >= pending_order["price"]:
                 _open_pos(
@@ -192,12 +189,12 @@ def run_backtest(
 
         _pos = position  # local alias; may be None
 
-        # (b)  Cancel expired pending orders
+        # (b) 取消过期的挂单
         if pending_order is not None:
             if pending_order["bar_index"] + expiry_bars < i:
                 pending_order = None
 
-        # (c)  Manage open long position
+        # (c) 管理已开多头仓位
         if _pos is not None and _pos["direction"] == "long":
             if high[i] >= _pos["tp"]:
                 _close_pos(exit_price=_pos["tp"], exit_bar=i,
@@ -206,7 +203,7 @@ def run_backtest(
                 _close_pos(exit_price=_pos["sl"], exit_bar=i,
                            exit_reason="stop_loss")
             else:
-                # Update trailing stop
+                # 更新移动止损
                 if atr_short is not None and not np.isnan(atr_short[i]):
                     new_sl = calc_long_trailing_stop(
                         current_low=low[i],
@@ -217,10 +214,10 @@ def run_backtest(
                     if new_sl > _pos["sl"]:
                         _pos["sl"] = new_sl
 
-        # Refresh alias — position may have closed in (c)
+        # 刷新别名 — 仓位可能在(c)中已平仓
         _pos = position
 
-        # (d)  Manage open short position
+        # (d) 管理已开空头仓位
         if _pos is not None and _pos["direction"] == "short":
             if low[i] <= _pos["tp"]:
                 _close_pos(exit_price=_pos["tp"], exit_bar=i,
@@ -229,7 +226,7 @@ def run_backtest(
                 _close_pos(exit_price=_pos["sl"], exit_bar=i,
                            exit_reason="stop_loss")
             else:
-                # Update trailing stop
+                # 更新移动止损
                 new_sl = calc_short_trailing_stop(
                     current_high=high[i],
                     current_sl=_pos["sl"],
@@ -238,13 +235,13 @@ def run_backtest(
                 if new_sl < _pos["sl"]:
                     _pos["sl"] = new_sl
 
-        # Refresh alias — position may have closed in (d)
+        # 刷新别名 — 仓位可能在(d)中已平仓
         _pos = position
 
-        # (e)  Process new signals at this bar
+        # (e) 处理当前K线的新信号
         for sig in sig_map.get(i, []):
             if position is not None:
-                break  # one position at a time
+                break  # 一次仅持有一个仓位
             if sig.type == "long" and sig.entry_type == "buy_stop":
                 pending_order = {
                     "bar_index": i,
@@ -262,10 +259,10 @@ def run_backtest(
                     tp_price=sig.tp_price,
                 )
 
-        # Refresh alias after possible open in (e)
+        # (e)中可能开仓后刷新别名
         _pos = position
 
-        # (f)  Record equity point
+        # (f) 记录权益点
         unrealized = 0.0
         if _pos is not None:
             mark = close[i]
@@ -288,7 +285,7 @@ def run_backtest(
             "position": pos_label,
         })
 
-    # ── end-of-data force close ──────────────────────────────────────────
+    # ── 数据结束时强制平仓 ──────────────────────────────────────────
     if position is not None:
         last_i = n - 1
         _close_pos(
@@ -296,7 +293,7 @@ def run_backtest(
             exit_bar=last_i,
             exit_reason="end_of_data",
         )
-        # Update the last equity point — no unrealized PnL
+        # 更新最后一个权益点 — 无未实现盈亏
         equity = balance
         if equity > peak_equity:
             peak_equity = equity

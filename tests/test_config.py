@@ -1,4 +1,4 @@
-"""Tests for the YAML config loader (src/config.py)."""
+"""YAML配置加载器的测试（src/config.py）。"""
 
 from __future__ import annotations
 
@@ -8,22 +8,22 @@ from src.config import DEFAULT_CONFIG, _validate_config, load_config
 
 
 # ---------------------------------------------------------------------------
-# Fixtures
+# 夹具
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
 def default_cfg() -> dict:
-    """Return the config loaded from config/default.yaml."""
+    """返回从config/default.yaml加载的配置。"""
     return load_config()
 
 
 # ---------------------------------------------------------------------------
-# Structural tests
+# 结构测试
 # ---------------------------------------------------------------------------
 
 class TestLoadDefaultConfig:
-    """test_load_default_config: load config/default.yaml, verify all
-    top-level keys exist."""
+    """test_load_default_config：加载config/default.yaml，验证所有
+    顶级键都存在。"""
 
     def test_top_level_keys(self, default_cfg: dict) -> None:
         expected = {"atr", "psar", "macd", "risk"}
@@ -50,11 +50,11 @@ class TestLoadDefaultConfig:
 
 
 # ---------------------------------------------------------------------------
-# Default value correctness
+# 默认值正确性
 # ---------------------------------------------------------------------------
 
 class TestDefaultValuesCorrect:
-    """test_default_values_correct: verify specific default values."""
+    """test_default_values_correct：验证特定的默认值。"""
 
     def test_atr_short_period(self, default_cfg: dict) -> None:
         assert default_cfg["atr"]["short_period"] == 14
@@ -79,20 +79,20 @@ class TestDefaultValuesCorrect:
 
 
 # ---------------------------------------------------------------------------
-# Missing-key merging (partial config inherits defaults)
+# 缺失键合并（部分配置继承默认值）
 # ---------------------------------------------------------------------------
 
 class TestMissingKeyUsesDefault:
-    """test_missing_key_uses_default: load a partial config and verify
-    missing sections are filled from defaults."""
+    """test_missing_key_uses_default：加载部分配置并验证
+    缺失的部分从默认值中填充。"""
 
     def test_partial_atr_only(self, tmp_path) -> None:
         partial = tmp_path / "partial.yaml"
         partial.write_text("atr:\n  short_period: 20\n")
         cfg = load_config(str(partial))
-        # Provided value
+        # 提供的值
         assert cfg["atr"]["short_period"] == 20
-        # Defaults preserved
+        # 默认值保留
         assert cfg["atr"]["long_period"] == 50
         assert cfg["psar"]["step"] == 0.02
         assert cfg["macd"]["fast"] == 12
@@ -113,11 +113,11 @@ class TestMissingKeyUsesDefault:
 
 
 # ---------------------------------------------------------------------------
-# Validation: invalid ATR period
+# 验证：无效的ATR周期
 # ---------------------------------------------------------------------------
 
 class TestInvalidAtrPeriodRejected:
-    """test_invalid_atr_period_rejected: atr short_period = 0 must raise."""
+    """test_invalid_atr_period_rejected：atr的short_period为0必须抛出异常。"""
 
     def test_short_period_zero(self) -> None:
         cfg = _make_cfg({"atr": {"short_period": 0}})
@@ -136,11 +136,11 @@ class TestInvalidAtrPeriodRejected:
 
 
 # ---------------------------------------------------------------------------
-# Validation: PSAR step must be < maximum
+# 验证：PSAR步长必须小于最大值
 # ---------------------------------------------------------------------------
 
 class TestInvalidPsarStepRejected:
-    """test_invalid_psar_step_rejected: psar.step > psar.maximum must raise."""
+    """test_invalid_psar_step_rejected：psar.step大于psar.maximum必须抛出异常。"""
 
     def test_step_greater_than_maximum(self) -> None:
         cfg = _make_cfg({"psar": {"step": 0.3, "maximum": 0.2}})
@@ -154,15 +154,15 @@ class TestInvalidPsarStepRejected:
 
     def test_step_less_than_maximum_ok(self) -> None:
         cfg = _make_cfg({"psar": {"step": 0.02, "maximum": 0.2}})
-        _validate_config(cfg)  # no error
+        _validate_config(cfg)  # 不应报错
 
 
 # ---------------------------------------------------------------------------
-# Validation: negative lot size
+# 验证：负数手数
 # ---------------------------------------------------------------------------
 
 class TestInvalidLotSizeRejected:
-    """test_invalid_lot_size_rejected: negative lot size must raise."""
+    """test_invalid_lot_size_rejected：负数手数必须抛出异常。"""
 
     def test_negative_lot_size(self) -> None:
         cfg = _make_cfg({"risk": {"fixed_lot_size": -0.1}})
@@ -176,13 +176,13 @@ class TestInvalidLotSizeRejected:
 
 
 # ---------------------------------------------------------------------------
-# All numeric params are positive
+# 所有数值参数均为正数
 # ---------------------------------------------------------------------------
 
 class TestAllNumericParamsPositive:
-    """test_all_numeric_params_positive: verify every numeric param > 0."""
+    """test_all_numeric_params_positive：验证每个数值参数大于0。"""
 
-    # Use the default config as reference — every numeric value must be > 0
+    # 使用默认配置作为参考——每个数值必须大于0
     NUMERIC_LEAVES = [
         ["atr", "short_period"],
         ["atr", "long_period"],
@@ -208,11 +208,11 @@ class TestAllNumericParamsPositive:
 
 
 # ---------------------------------------------------------------------------
-# Boolean params are boolean
+# 布尔参数必须为布尔类型
 # ---------------------------------------------------------------------------
 
 class TestBooleanParamsValid:
-    """test_boolean_params_valid: allow_hedging and allow_pyramiding are bool."""
+    """test_boolean_params_valid：allow_hedging和allow_pyramiding必须是布尔类型。"""
 
     BOOL_KEYS = [
         ["risk", "allow_hedging"],
@@ -236,11 +236,11 @@ class TestBooleanParamsValid:
 
 
 # ---------------------------------------------------------------------------
-# Validation: integer fields must be whole numbers
+# 验证：整数字段必须为整数
 # ---------------------------------------------------------------------------
 
 class TestIntegerParamsAreWholeNumbers:
-    """ATR periods, MACD periods, expiry bars must be integers."""
+    """ATR周期、MACD周期、过期K线数必须是整数。"""
 
     INT_KEYS = [
         ["atr", "short_period"],
@@ -259,11 +259,11 @@ class TestIntegerParamsAreWholeNumbers:
 
 
 # ---------------------------------------------------------------------------
-# Validation: short trailing / buy stop offset > 0
+# 验证：空头追踪止损/买入止损偏移量大于0
 # ---------------------------------------------------------------------------
 
 class TestTrailingAndOffsetPositive:
-    """short_fixed_trail_points and buy_stop_offset_points must be > 0."""
+    """short_fixed_trail_points和buy_stop_offset_points必须大于0。"""
 
     def test_trail_points_zero(self) -> None:
         cfg = _make_cfg({"risk": {"short_fixed_trail_points": 0}})
@@ -277,26 +277,26 @@ class TestTrailingAndOffsetPositive:
 
 
 # ---------------------------------------------------------------------------
-# Helpers
+# 辅助函数
 # ---------------------------------------------------------------------------
 
 def _make_cfg(overrides: dict) -> dict:
-    """Create a config dict starting from DEFAULT_CONFIG, then overlay
-    *overrides* (one level of nesting, e.g. {'atr': {'short_period': 0}})."""
+    """从DEFAULT_CONFIG开始创建配置字典，然后叠加
+    *overrides*（一层嵌套，例如{'atr': {'short_period': 0}}）。"""
     cfg = _deep_merge(DEFAULT_CONFIG, overrides)
     return cfg
 
 
 def _deep_get(d: dict, keys: list) -> object:
-    """Traverse nested dicts, e.g. _deep_get(d, ['atr', 'short_period'])."""
+    """遍历嵌套字典，例如_deep_get(d, ['atr', 'short_period'])。"""
     for k in keys:
         d = d[k]
     return d
 
 
 def _nested_set(keys: list, value: object) -> dict:
-    """Build a nested dict for a single leaf path, e.g.
-    _nested_set(['atr', 'short_period'], 12.5) -> {'atr': {'short_period': 12.5}}.
+    """为单个叶子路径构建嵌套字典，例如
+    _nested_set(['atr', 'short_period'], 12.5) -> {'atr': {'short_period': 12.5}}。
     """
     result = {}
     current = result
@@ -308,7 +308,7 @@ def _nested_set(keys: list, value: object) -> dict:
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
-    """Recursively merge *override* into a *copy* of *base*."""
+    """将*override*递归合并到*base*的*副本*中。"""
     merged = {}
     for k in base:
         merged[k] = _deep_copy(base[k])
@@ -321,7 +321,7 @@ def _deep_merge(base: dict, override: dict) -> dict:
 
 
 def _deep_copy(obj: object) -> object:
-    """Simple deep copy for basic nested structures (dicts, lists, scalars)."""
+    """对基本嵌套结构（字典、列表、标量）的简单深拷贝。"""
     if isinstance(obj, dict):
         return {k: _deep_copy(v) for k, v in obj.items()}
     if isinstance(obj, list):

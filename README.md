@@ -222,6 +222,8 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 | `--jobs` | 4 | 并行 worker 进程数 |
 | `--start` | 2010-01-01 | 优化起始日期 |
 | `--end` | 2022-12-31 | 优化结束日期 |
+| `--validate-start DATE` | 样本外验证起始日期（可选） | — |
+| `--validate-end DATE` | 样本外验证结束日期（可选） | — |
 | `--output` | `output_optimize/` | 输出目录 |
 | `--study-name` | `gold_ea_optimize` | Optuna 研究名称（用于断点续跑） |
 | `--no-resume` | 否 | 不恢复之前的 Optuna 研究 |
@@ -235,6 +237,7 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 | `output_optimize/optuna_top20.csv` | Optuna Top 20 参数组合 |
 | `output_optimize/best_overall.csv` | 全局最优参数 |
 | `output_optimize/optimize.db` | Optuna SQLite 持久化数据库 |
+| `output_optimize/validate_report_YYYYMMDD_HHMM.txt` | IS/OOS 对比表 + Walk-Forward 分析报告 |
 
 ### 特性
 
@@ -244,6 +247,34 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 - **断点续跑**：网格搜索 CSV checkpoint + Optuna SQLite 持久化，中断后自动恢复
 - **实时进度**：网格搜索每 100 组合显示进度 + ETA，Optuna 每 10 试验显示进度
 - **防休眠**：macOS 自动启用 `caffeinate -di`，运行期间电脑不息屏不睡眠
+
+---
+
+## 反过拟合验证
+
+系统内置多层反过拟合机制，防止将噪声误认为信号：
+
+### Walk-Forward 分析
+
+将历史数据切分为滚动训练/测试窗口，量化策略的泛化能力：
+
+| 指标 | 说明 | 优良阈值 |
+|------|------|----------|
+| **WFE** (Walk-Forward Efficiency) | 样本外收益 / 样本内收益 | ≥ 0.6 |
+| **参数稳定性** | 1 − 跨窗口参数变异系数 | ≥ 0.8 |
+| **DSR** (Deflated Sharpe Ratio) | 多次试验选择偏差修正后的显著性 | p < 0.05 |
+
+### 验证集分离
+
+```bash
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
+  --start 2010-01-01 --end 2020-12-31 \
+  --validate-start 2021-01-01 --validate-end 2023-12-31 \
+  --algo optuna --trials 500 --jobs 4
+```
+
+优化完成后自动输出样本内 vs 样本外对比表，并运行完整 Walk-Forward 分析，
+结果保存至 `output_optimize/validate_report_YYYYMMDD_HHMM.txt`。
 
 ---
 
@@ -265,7 +296,8 @@ EA/
 │   ├── backtest.py              # 逐 K 线回测引擎（含挂单机制）
 │   ├── reporting.py             # 统计摘要、CSV 导出、权益曲线图
 │   ├── optimizer.py             # 参数优化引擎
-│   └── optimize_cli.py          # 优化器 CLI 入口
+│   ├── optimize_cli.py          # 优化器 CLI 入口
+│   ├── walk_forward.py          # 步行前进分析（WFE/参数稳定性/DSR）
 ├── tests/
 │   ├── __init__.py              # 测试包初始化
 │   ├── test_backtest.py         # 回测引擎单元测试
@@ -275,6 +307,7 @@ EA/
 │   ├── test_strategy.py         # 策略信号测试
 │   ├── test_reporting.py        # 报表生成测试
 │   ├── test_optimizer.py        # 优化器测试（45 个）
+│   ├── test_walk_forward.py
 │   └── test_integration.py      # 端到端集成测试
 ├── output/                      # 回测输出根目录
 │   └── YYYYMMDD_HHMM/           # 每次运行的时间戳子目录
@@ -295,7 +328,7 @@ EA/
 
 ### 运行测试
 
-项目包含 205 个单元测试和集成测试，覆盖所有模块：
+项目包含 216 个单元测试和集成测试，覆盖所有模块：
 
 ```bash
 # 运行全部测试

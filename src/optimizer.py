@@ -433,10 +433,11 @@ def filter_dates_for_optimize(
     start_str: str,
     end_str: str,
 ) -> dict[str, np.ndarray]:
-    """将完整数据集切片到优化时间窗口（含两端日期）。
+    """将完整数据集切片到指定的日期区间（含两端日期）。
 
-    对 :func:`src.data_loader.filter_dates` 的语义化封装 —
-    明确用于「优化期 vs 验证期」的数据划分场景。
+    对 :func:`src.data_loader.filter_dates` 的语义化封装。
+    仅做日期裁剪，不进行训练/验证集分割。
+    如需样本外验证，请使用 :mod:`src.walk_forward` 模块。
 
     参数:
         data:      完整数据集字典（来自 :func:`_load_data_cache`）。

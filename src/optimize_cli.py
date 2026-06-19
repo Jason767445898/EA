@@ -92,6 +92,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="2022-12-31",
         help="优化结束日期 YYYY-MM-DD (默认: 2022-12-31)",
     )
+    parser.add_argument(
+        "--validate-start",
+        default=None,
+        help="样本外验证起始日期 YYYY-MM-DD (可选)",
+    )
+    parser.add_argument(
+        "--validate-end",
+        default=None,
+        help="样本外验证结束日期 YYYY-MM-DD (可选)",
+    )
 
     # ── 输出与控制 ────────────────────────────────────────────────────
     parser.add_argument(
@@ -266,6 +276,135 @@ def main(argv: list[str] | None = None) -> int:
                 f"{os.path.join(args.output, 'optuna_top20.csv')}",
                 file=sys.stderr,
             )
+
+    # ── 6.5 样本外验证 ────────────────────────────────────────────────
+    if args.validate_start and args.validate_end and all_results:
+        print(
+            f"\n[验证] 加载验证数据 [{args.validate_start} .. {args.validate_end}] ...",
+            file=sys.stderr,
+        )
+        try:
+            validate_data = load_csv(args.data)
+            validate_data = filter_dates(
+                validate_data, args.validate_start, args.validate_end,
+            )
+        except Exception as exc:
+            print(f"[验证] 数据加载失败: {exc}", file=sys.stderr)
+        else:
+            validate_n = len(validate_data["date"])
+            if validate_n == 0:
+                print("[验证] 验证集无数据，跳过。", file=sys.stderr)
+            else:
+                print(f"[验证] 验证集 {validate_n} 行", file=sys.stderr)
+                best = all_results[0]
+                best_params = best["params"]
+                from src.optimizer import evaluate_trial
+                val_result = evaluate_trial(
+                    best_params, config, validate_data,
+                )
+                report_lines: list[str] = []
+                if "error" not in val_result:
+                    val_s = val_result["summary"]
+                    is_return = best.get("return_pct", 0)
+                    is_sharpe = best.get("sharpe", 0)
+                    is_dd = best.get("max_dd", 0)
+                    is_wr = best.get("win_rate", 0)
+                    is_trades = best.get("trades", 0)
+                    oos_return = val_s["total_return_pct"]
+                    oos_sharpe = val_s["sharpe_ratio"]
+                    oos_dd = val_s["max_drawdown_pct"]
+                    oos_wr = val_s["win_rate"]
+                    oos_trades = val_s["total_trades"]
+                    wfe = (
+                        oos_return / max(is_return, 0.1)
+                        if is_return > 0 else 0.0
+                    )
+                    header = "=" * 60
+                    title = "  样本内 vs 样本外 对比"
+                    col_hdr = f"{'指标':<16}{'样本内(IS)':>14}{'样本外(OOS)':>14}"
+                    sep = "-" * 44
+                    lines = [
+                        header, title, header, col_hdr, sep,
+                        f"{'收益率%':<16}{is_return:>14.2f}{oos_return:>14.2f}",
+                        f"{'Sharpe':<16}{is_sharpe:>14.4f}{oos_sharpe:>14.4f}",
+                        f"{'最大回撤%':<16}{is_dd:>14.2f}{oos_dd:>14.2f}",
+                        f"{'胜率%':<16}{is_wr*100:>13.1f}{oos_wr*100:>14.1f}",
+                        f"{'交易笔数':<16}{is_trades:>14}{oos_trades:>14}",
+                        sep,
+                        f"{'WFE':<16}{'':>14}{wfe:>14.2f}",
+                    ]
+                    if wfe > 0.6:
+                        wfe_note = "✓ 泛化良好"
+                    elif wfe > 0.3:
+                        wfe_note = "△ 可接受"
+                    else:
+                        wfe_note = "✗ 可能过拟合"
+                    lines.append(f"{'':<16}{'':>14}{wfe_note:>14}")
+                    lines.append(header)
+                    for line in lines:
+                        print(line, file=sys.stderr)
+                    report_lines.extend(lines)
+                    report_lines.append("")
+                else:
+                    print(
+                        f"[验证] 评估失败: {val_result['error']}",
+                        file=sys.stderr,
+                    )
+
+                    # ── Walk-Forward 分析 ──────────────────────────
+                try:
+                    from src.walk_forward import (
+                        WalkForwardConfig, run_walk_forward,
+                        compute_parameter_stability, compute_dsr,
+                    )
+                    wf_cfg = WalkForwardConfig(
+                        train_years=5, test_years=1, step_years=1,
+                        fitness_fn=args.fitness,
+                    )
+                    full_data = load_csv(args.data)
+                    full_data = filter_dates(
+                        full_data, args.start, args.validate_end,
+                    )
+                    wf_result = run_walk_forward(
+                        specs, config, full_data, wf_cfg, n_jobs=1,
+                    )
+                    if wf_result.window_results:
+                        wf_hdr = "=" * 78
+                        wf_title = "  步行前进分析 (Walk-Forward)"
+                        wf_report = [
+                            "", wf_hdr, wf_title, wf_hdr,
+                            f"  窗口数: {len(wf_result.window_results)}",
+                            f"  WFE: {wf_result.wfe:.4f}",
+                            f"  OOS Sharpe: {wf_result.oos_sharpe_mean:.4f}"
+                            f" ± {wf_result.oos_sharpe_std:.4f}",
+                            f"  参数稳定性: {wf_result.param_stability:.4f}"
+                            f"{' ⚠️' if wf_result.param_stability_warning else ''}",
+                            f"  DSR: {wf_result.dsr:.4f}"
+                            f" (p={wf_result.dsr_pvalue:.4f})",
+                            wf_hdr,
+                        ]
+                        for line in wf_report:
+                            print(line, file=sys.stderr)
+                        report_lines.extend(wf_report)
+                        report_lines.append("")
+                except Exception as exc:
+                    print(
+                        f"[验证] Walk-Forward 分析失败: {exc}",
+                        file=sys.stderr,
+                    )
+
+                # ── 保存验证报告 ──────────────────────────────
+                if report_lines:
+                    ts = datetime.now().strftime("%Y%m%d_%H%M")
+                    report_path = os.path.join(
+                        args.output, f"validate_report_{ts}.txt",
+                    )
+                    with open(report_path, "w", encoding="utf-8") as f:
+                        f.write("\n".join(report_lines))
+                    print(
+                        f"[验证] 报告已保存至 {os.path.abspath(report_path)}",
+                        file=sys.stderr,
+                    )
 
     # ── 7. 最终汇总 ──────────────────────────────────────────────────
     if all_results:

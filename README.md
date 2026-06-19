@@ -81,11 +81,12 @@ PYTHONPATH=. python src/main.py \
 
 ### 输出文件
 
-运行完成后，输出目录包含：
+每次运行会在输出目录下创建时间戳子目录 `output/YYYYMMDD_HHMM/`，包含 4 个文件：
 
 - **trades.csv** — 每一笔交易的详细记录（入场时间、方向、价格、盈亏等）
 - **equity.csv** — 逐 K 线权益曲线数据
-- **equity.png** — 权益曲线可视化图表
+- **equity.png** — 权益曲线 + 回撤可视化图表
+- **report.txt** — 回测摘要报告（与终端输出内容相同）
 
 ---
 
@@ -219,10 +220,12 @@ EA/
 │   ├── test_strategy.py         # 策略信号测试
 │   ├── test_reporting.py        # 报表生成测试
 │   └── test_integration.py      # 端到端集成测试
-├── output/                      # 回测输出目录
-│   ├── trades.csv               # 交易明细
-│   ├── equity.csv               # 权益曲线数据
-│   └── equity.png               # 权益曲线图
+├── output/                      # 回测输出根目录
+│   └── YYYYMMDD_HHMM/           # 每次运行的时间戳子目录
+│       ├── trades.csv           # 交易明细
+│       ├── equity.csv           # 权益曲线数据
+│       ├── equity.png           # 权益曲线 + 回撤图
+│       └── report.txt           # 回测摘要报告
 ├── AGENTS.md                    # 项目规范与约束
 ├── 非对称双驱黄金EA.md          # 策略设计文档
 ├── requirements.txt             # Python 依赖
@@ -236,7 +239,7 @@ EA/
 
 ### 运行测试
 
-项目包含 142 个单元测试和集成测试，覆盖所有模块：
+项目包含 143 个单元测试和集成测试，覆盖所有模块：
 
 ```bash
 # 运行全部测试

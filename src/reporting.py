@@ -256,11 +256,8 @@ def plot_equity(
 # ---------------------------------------------------------------------------
 
 
-def print_summary(summary: dict[str, Any]) -> str:
-    """将汇总字典格式化为终端输出。
-
-    返回格式化后的字符串（同时打印到stdout）。
-    """
+def _format_summary(summary: dict[str, Any]) -> str:
+    """将汇总字典格式化为多行字符串。"""
     lines: list[str] = []
     lines.append("=" * 50)
     lines.append("  回测摘要")
@@ -299,6 +296,17 @@ def print_summary(summary: dict[str, Any]) -> str:
     lines.append("")
     lines.append("=" * 50)
 
-    output = "\n".join(lines)
+    return "\n".join(lines)
+
+
+def print_summary(summary: dict[str, Any]) -> str:
+    """将汇总字典格式化为终端输出并打印。"""
+    output = _format_summary(summary)
     print(output)
     return output
+
+
+def generate_report_file(summary: dict[str, Any], filepath: str) -> None:
+    """将回测汇总写入文本文件。"""
+    with open(filepath, "w", encoding="utf-8") as f:
+        f.write(_format_summary(summary))

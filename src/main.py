@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from datetime import datetime
 
 from src.config import load_config
 from src.data_loader import load_csv, filter_dates
@@ -34,6 +35,7 @@ from src.reporting import (
     generate_trade_csv,
     generate_equity_csv,
     plot_equity,
+    generate_report_file,
 )
 
 # ---------------------------------------------------------------------------
@@ -188,24 +190,30 @@ def main(argv: list[str] | None = None) -> int:
     print_summary(summary)
 
     # ── 8. 保存输出 ───────────────────────────────────────────────────
-    os.makedirs(args.output, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M")
+    run_dir = os.path.join(args.output, ts)
+    os.makedirs(run_dir, exist_ok=True)
 
-    trades_path = os.path.join(args.output, "trades.csv")
+    trades_path = os.path.join(run_dir, "trades.csv")
     generate_trade_csv(result.trades, trades_path)
     print(f"[主程序] 交易记录已保存至 {trades_path}", file=sys.stderr)
 
-    equity_csv_path = os.path.join(args.output, "equity.csv")
+    equity_csv_path = os.path.join(run_dir, "equity.csv")
     generate_equity_csv(result.equity_curve, equity_csv_path)
     print(f"[主程序] 权益CSV已保存至 {equity_csv_path}", file=sys.stderr)
 
-    equity_png_path = os.path.join(args.output, "equity.png")
+    equity_png_path = os.path.join(run_dir, "equity.png")
     plot_equity(result.equity_curve, equity_png_path)
     print(f"[主程序] 权益图表已保存至 {equity_png_path}", file=sys.stderr)
+
+    report_path = os.path.join(run_dir, "report.txt")
+    generate_report_file(summary, report_path)
+    print(f"[主程序] 回测报告已保存至 {report_path}", file=sys.stderr)
 
     # ── 完成 ──────────────────────────────────────────────────────────────
     print(f"[主程序] 回测完成。{len(result.trades)} 笔交易。"
           f"最终余额: ${result.final_balance:.2f}. "
-          f"输出已保存至 {os.path.abspath(args.output)}/",
+          f"输出已保存至 {os.path.abspath(run_dir)}/",
           file=sys.stderr)
 
     return 0

@@ -18,6 +18,7 @@ from src.backtest import BacktestResult, Trade
 from src.reporting import (
     compute_summary,
     generate_equity_csv,
+    generate_report_file,
     generate_trade_csv,
     plot_equity,
     print_summary,
@@ -480,3 +481,49 @@ class TestPrintSummary:
         }
         output = print_summary(summary)
         assert "inf" in output
+
+
+# ── 报告文件生成 ───────────────────────────────────────────────────
+
+
+class TestGenerateReportFile:
+    """generate_report_file 应将格式化的回测摘要写入文本文件。"""
+
+    def test_writes_correct_content(self) -> None:
+        """文件内容应与 print_summary 的输出完全一致。"""
+        summary = {
+            "total_trades": 5,
+            "long_trades": 3,
+            "short_trades": 2,
+            "win_rate": 0.6,
+            "total_return_pct": 12.34,
+            "profit_factor": 2.5,
+            "max_drawdown_pct": 8.12,
+            "avg_trade_pnl": 45.67,
+            "avg_bars_held": 10.5,
+            "expectancy": 45.67,
+            "sharpe_ratio": 1.23,
+            "avg_win": 120.0,
+            "avg_loss": -45.0,
+            "best_trade": 250.0,
+            "worst_trade": -80.0,
+        }
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".txt", delete=False,
+        ) as f:
+            tmp_path = f.name
+
+        try:
+            generate_report_file(summary, tmp_path)
+            with open(tmp_path) as f:
+                content = f.read()
+
+            assert "回测摘要" in content
+            assert "5" in content
+            assert "12.34" in content
+            assert len(content) > 0
+
+            expected = print_summary(summary)
+            assert content.strip() == expected.strip()
+        finally:
+            os.unlink(tmp_path)

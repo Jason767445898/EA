@@ -1,0 +1,28 @@
+# 非对称双驱黄金EA — Default Configuration
+# All parameters are configurable; these are sensible defaults for XAUUSD H1
+
+# Indicator Parameters
+atr:
+  short_period: 14          # Short ATR period — used for initial stop-loss and long trailing stop
+  long_period: 50           # Long ATR period — used for take-profit calculation
+  sl_multiplier: 1.5        # Short ATR × this = stop-loss distance (e.g., 1.5x ATR)
+  tp_multiplier: 3.0        # Long ATR × this = take-profit distance
+  long_trail_multiplier: 2.0  # Short ATR × this = long position trailing stop distance
+
+psar:
+  step: 0.02                # Acceleration factor step
+  maximum: 0.2              # Maximum acceleration factor
+
+macd:
+  fast: 12                  # Fast EMA period
+  slow: 26                  # Slow EMA period
+  signal: 9                 # Signal line period
+
+# Risk Management Parameters
+risk:
+  short_fixed_trail_points: 200   # Fixed trailing stop distance for short positions (in points, 1 point = $0.01 for XAUUSD)
+  buy_stop_offset_points: 20      # Buy Stop pending order offset above signal bar's high (in points)
+  fixed_lot_size: 0.1             # Fixed position size in lots
+  allow_hedging: false            # Whether to allow simultaneous long+short positions
+  allow_pyramiding: false         # Whether to allow adding to existing positions
+  pending_order_expiry_bars: 5    # Cancel unfilled Buy Stop orders after this many bars

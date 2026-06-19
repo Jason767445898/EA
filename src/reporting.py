@@ -11,7 +11,10 @@ import csv
 import math
 from typing import Any
 
+import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+
+from datetime import datetime
 
 # ── 配置中文字体支持 ───────────────────────────────────
 # macOS: Arial Unicode MS / PingFang HK / Heiti TC
@@ -196,9 +199,10 @@ def generate_equity_csv(equity_curve: list[dict], filepath: str) -> None:
     """
     with open(filepath, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["bar_index", "equity", "drawdown", "position"])
+        writer.writerow(["date", "bar_index", "equity", "drawdown", "position"])
         for pt in equity_curve:
             writer.writerow([
+                pt["date"],
                 pt["bar_index"],
                 pt["equity"],
                 pt["drawdown"],
@@ -218,33 +222,47 @@ def plot_equity(
 ) -> None:
     """通过matplotlib保存专业的权益曲线图。
 
-    蓝色线为权益，下方红色阴影区域为回撤。
-    双y轴：左侧为权益，右侧为回撤百分比。
+    上下双子图布局：上图75%为权益曲线，下图25%为回撤填充。
+    X轴使用日期格式（ISO 8601），自动选择刻度间隔。
     """
-    bar_indices = [pt["bar_index"] for pt in equity_curve]
+    # ── 解析日期 ──────────────────────────────────────────────
+    dates = [datetime.fromisoformat(pt["date"]) for pt in equity_curve]
+    x_dates = mdates.date2num(dates)
     equities = [pt["equity"] for pt in equity_curve]
     drawdowns = [pt["drawdown"] * 100.0 for pt in equity_curve]
 
-    fig, ax1 = plt.subplots(figsize=(14, 6))
+    # ── 双子图布局（上:权益 75%, 下:回撤 25%） ──────────────
+    fig, (ax1, ax2) = plt.subplots(
+        2, 1, figsize=(14, 7),
+        gridspec_kw={"height_ratios": [3, 1]},
+        sharex=True,
+    )
 
-    # ── 左侧y轴：权益 ────────────────────────────────────────────
-    (line,) = ax1.plot(bar_indices, equities, color="#2563eb", linewidth=1.2)
+    # ── 上图: 权益曲线 ───────────────────────────────────────
+    ax1.plot(x_dates, equities, color="#2563eb", linewidth=1.2)
     ax1.set_ylabel("权益 ($)", color="#2563eb", fontsize=11)
     ax1.tick_params(axis="y", labelcolor="#2563eb")
     ax1.grid(True, alpha=0.3)
+    ax1.set_title(title, fontsize=13, fontweight="semibold", pad=12)
 
-    # ── 右侧y轴：回撤 ──────────────────────────────────────────
-    ax2 = ax1.twinx()
+    # ── 下图: 回撤填充 ──────────────────────────────────────
     ax2.fill_between(
-        bar_indices, drawdowns, 0,
-        color="#dc2626", alpha=0.25, step="pre",
+        x_dates, drawdowns, 0,
+        color="#dc2626", alpha=0.3, step="pre",
     )
     ax2.set_ylabel("回撤 (%)", color="#dc2626", fontsize=11)
     ax2.tick_params(axis="y", labelcolor="#dc2626")
+    ax2.set_ylim(bottom=0)  # 回撤始终 ≥ 0
 
-    # ── 标签与布局 ─────────────────────────────────────────────────
-    ax1.set_title(title, fontsize=13, fontweight="semibold", pad=12)
-    ax1.set_xlabel("K线索引", fontsize=11)
+    # ── 日期格式化（共用x轴） ───────────────────────────────
+    locator = mdates.AutoDateLocator()
+    formatter = mdates.ConciseDateFormatter(locator)
+    ax2.xaxis.set_major_locator(locator)
+    ax2.xaxis.set_major_formatter(formatter)
+    # 旋转标签避免重叠
+    for label in ax2.get_xticklabels():
+        label.set_rotation(30)
+        label.set_ha("right")
 
     fig.tight_layout()
     fig.savefig(filepath, dpi=150)

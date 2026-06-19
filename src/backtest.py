@@ -62,8 +62,8 @@ class BacktestResult:
 
     属性:
         trades:        按时间顺序排列的 :class:`Trade` 记录列表。
-        equity_curve:  每根K线的字典列表，包含键 ``bar_index``、
-                       ``equity``、``drawdown``、``position``。
+        equity_curve:  每根K线的字典列表，包含键 ``date``、
+            ``bar_index``、``equity``、``drawdown``、``position``。
         final_balance: 最终账户余额（初始资金 ± 盈亏总和）。
     """
 
@@ -279,6 +279,7 @@ def run_backtest(
         pos_label = _pos["direction"] if _pos is not None else "none"
 
         equity_curve.append({
+            "date": np.datetime_as_string(dates[i], unit="m"),
             "bar_index": i,
             "equity": round(equity, 2),
             "drawdown": round(drawdown, 6),
@@ -299,6 +300,7 @@ def run_backtest(
             peak_equity = equity
         drawdown = (peak_equity - equity) / peak_equity if peak_equity > 0 else 0.0
         equity_curve[-1] = {
+            "date": np.datetime_as_string(dates[last_i], unit="m"),
             "bar_index": last_i,
             "equity": round(equity, 2),
             "drawdown": round(drawdown, 6),

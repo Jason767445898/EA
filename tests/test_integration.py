@@ -163,7 +163,7 @@ class TestIntegration:
         )
 
         # 9. 每个权益曲线点都有必需的键
-        _required_keys = {"bar_index", "equity", "drawdown", "position"}
+        _required_keys = {"date", "bar_index", "equity", "drawdown", "position"}
         for i, pt in enumerate(result.equity_curve):
             missing = _required_keys - set(pt.keys())
             assert not missing, f"Equity point {i} missing keys: {missing}"
@@ -380,6 +380,7 @@ class TestIntegration:
 
         assert len(run1.equity_curve) == len(run2.equity_curve)
         for pt1, pt2 in zip(run1.equity_curve, run2.equity_curve):
+            assert pt1["date"] == pt2["date"]
             assert pt1["bar_index"] == pt2["bar_index"]
             assert pt1["equity"] == pytest.approx(pt2["equity"])
             assert pt1["drawdown"] == pytest.approx(pt2["drawdown"])

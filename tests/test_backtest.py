@@ -754,6 +754,9 @@ class TestEquityCurve:
         result = run_backtest(data, [sig], _make_cfg())
 
         for pt in result.equity_curve:
+            assert "date" in pt
+            assert isinstance(pt["date"], str)
+            assert len(pt["date"]) > 0
             assert "bar_index" in pt
             assert "equity" in pt
             assert "drawdown" in pt

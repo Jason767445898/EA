@@ -372,8 +372,8 @@ class TestGenerateEquityCsv:
 
     def test_writes_correct_content(self) -> None:
         ec = [
-            {"bar_index": 0, "equity": 10000.0, "drawdown": 0.0, "position": "none"},
-            {"bar_index": 1, "equity": 10050.0, "drawdown": 0.0, "position": "long"},
+            {"date": "2010-01-01T00:00", "bar_index": 0, "equity": 10000.0, "drawdown": 0.0, "position": "none"},
+            {"date": "2010-01-01T01:00", "bar_index": 1, "equity": 10050.0, "drawdown": 0.0, "position": "long"},
         ]
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".csv", delete=False,
@@ -385,20 +385,22 @@ class TestGenerateEquityCsv:
             with open(tmp_path) as f:
                 lines = f.read().splitlines()
 
-            assert lines[0] == "bar_index,equity,drawdown,position"
+            assert lines[0] == "date,bar_index,equity,drawdown,position"
             assert len(lines) == 3
 
             row1 = lines[1].split(",")
-            assert row1[0] == "0"
-            assert row1[1] == "10000.0"
-            assert row1[2] == "0.0"
-            assert row1[3] == "none"
+            assert row1[0] == "2010-01-01T00:00"
+            assert row1[1] == "0"
+            assert row1[2] == "10000.0"
+            assert row1[3] == "0.0"
+            assert row1[4] == "none"
 
             row2 = lines[2].split(",")
-            assert row2[0] == "1"
-            assert row2[1] == "10050.0"
-            assert row2[2] == "0.0"
-            assert row2[3] == "long"
+            assert row2[0] == "2010-01-01T01:00"
+            assert row2[1] == "1"
+            assert row2[2] == "10050.0"
+            assert row2[3] == "0.0"
+            assert row2[4] == "long"
         finally:
             os.unlink(tmp_path)
 
@@ -413,7 +415,8 @@ class TestPlotEquity:
 
     def test_plot_saves_file(self) -> None:
         ec = [
-            {"bar_index": i, "equity": 10000.0 + i * 10,
+            {"date": f"2010-01-{(i // 24 + 1):02d}T{(i % 24):02d}:00",
+             "bar_index": i, "equity": 10000.0 + i * 10,
              "drawdown": 0.0, "position": "none"}
             for i in range(30)
         ]

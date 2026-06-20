@@ -22,6 +22,7 @@ import atexit
 import os
 import subprocess
 import sys
+from datetime import datetime
 
 from src.config import load_config
 from src.data_loader import load_csv, filter_dates
@@ -64,9 +65,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--fitness",
-        choices=["calmar", "sharpe", "composite"],
+        choices=["calmar", "sharpe", "composite", "oos_sharpe", "oos_composite"],
         default="composite",
         help="适应度函数 (默认: composite, 同时考虑Calmar+Sharpe)",
+    )
+    parser.add_argument(
+        "--tiers",
+        default="1,2,3",
+        help="优化参数层级: 1,2,3 逗号分隔 (默认: 1,2,3 全部)",
     )
     parser.add_argument(
         "--trials",
@@ -151,6 +157,24 @@ def main(argv: list[str] | None = None) -> int:
         except FileNotFoundError:
             pass
 
+    # ── 0.5 参数校验 ───────────────────────────────────────────────────
+    tiers_set: set[int] = set()
+    for t in args.tiers.split(","):
+        t = t.strip()
+        if t not in ("1", "2", "3"):
+            print(f"[错误] --tiers 仅接受 1,2,3 逗号分隔，收到: {args.tiers}", file=sys.stderr)
+            return 1
+        tiers_set.add(int(t))
+
+    if args.fitness in ("oos_sharpe", "oos_composite"):
+        if not args.validate_start or not args.validate_end:
+            print(
+                f"[错误] --fitness {args.fitness} 需要同时指定"
+                f" --validate-start 和 --validate-end",
+                file=sys.stderr,
+            )
+            return 1
+
     # ── 1. 加载配置 ────────────────────────────────────────────────────
     print("[优化器] 正在加载配置...", file=sys.stderr)
     try:
@@ -186,8 +210,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     # ── 3. 创建参数规格 ──────────────────────────────────────────────
-    specs = create_param_specs()
-    print(f"[优化器] 已创建 {len(specs)} 个参数规格", file=sys.stderr)
+    specs = create_param_specs(tiers=tiers_set)
+    print(f"[优化器] 已创建 {len(specs)} 个参数规格"
+          f" (层级: {sorted(tiers_set)})", file=sys.stderr)
 
     # ── 4. 准备输出目录 ──────────────────────────────────────────────
     os.makedirs(args.output, exist_ok=True)
@@ -247,6 +272,12 @@ def main(argv: list[str] | None = None) -> int:
             f"({args.trials} 次试验, {args.jobs} 进程)...",
             file=sys.stderr,
         )
+        validate_data_optuna = None
+        if args.fitness in ("oos_sharpe", "oos_composite"):
+            validate_data_optuna = load_csv(args.data)
+            validate_data_optuna = filter_dates(
+                validate_data_optuna, args.validate_start, args.validate_end,
+            )
         try:
             optuna_results = run_optuna_study(
                 specs, config, data,
@@ -256,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
                 study_name=args.study_name,
                 storage=storage,
                 verbose=True,
+                validate_data=validate_data_optuna,
             )
         except KeyboardInterrupt:
             print("\n[优化器] Optuna优化被用户中断", file=sys.stderr)
@@ -296,60 +328,109 @@ def main(argv: list[str] | None = None) -> int:
                 print("[验证] 验证集无数据，跳过。", file=sys.stderr)
             else:
                 print(f"[验证] 验证集 {validate_n} 行", file=sys.stderr)
-                best = all_results[0]
-                best_params = best["params"]
                 from src.optimizer import evaluate_trial
-                val_result = evaluate_trial(
-                    best_params, config, validate_data,
-                )
+                top_n = min(10, len(all_results))
+
+                # ── 评估Top N参数在OOS上的表现 ──────────
+                oos_evaluations: list[dict] = []
+                for i in range(top_n):
+                    cand = all_results[i]
+                    cand_params = cand["params"]
+                    val_result = evaluate_trial(cand_params, config, validate_data)
+                    if "error" not in val_result:
+                        val_s = val_result["summary"]
+                        oos_evaluations.append({
+                            "rank": i + 1,
+                            "is_fitness": cand.get("fitness", 0),
+                            "is_return": cand.get("return_pct", 0),
+                            "oos_sharpe": val_s["sharpe_ratio"],
+                            "oos_return": val_s["total_return_pct"],
+                            "oos_dd": val_s["max_drawdown_pct"],
+                            "oos_trades": val_s["total_trades"],
+                            "oos_wr": val_s["win_rate"],
+                            "oos_pf": val_s["profit_factor"],
+                            "params": cand_params,
+                        })
+                    else:
+                        oos_evaluations.append({
+                            "rank": i + 1,
+                            "is_fitness": cand.get("fitness", 0),
+                            "error": val_result["error"],
+                            "params": cand_params,
+                        })
+
+                # ── 按OOS Sharpe排序 ───────────────────
+                valid_evals = [e for e in oos_evaluations if "error" not in e]
+                valid_evals.sort(key=lambda e: e["oos_sharpe"], reverse=True)
+
+                # ── 实盘推荐表 ──────────────────────────
                 report_lines: list[str] = []
-                if "error" not in val_result:
-                    val_s = val_result["summary"]
-                    is_return = best.get("return_pct", 0)
-                    is_sharpe = best.get("sharpe", 0)
-                    is_dd = best.get("max_dd", 0)
-                    is_wr = best.get("win_rate", 0)
-                    is_trades = best.get("trades", 0)
-                    oos_return = val_s["total_return_pct"]
-                    oos_sharpe = val_s["sharpe_ratio"]
-                    oos_dd = val_s["max_drawdown_pct"]
-                    oos_wr = val_s["win_rate"]
-                    oos_trades = val_s["total_trades"]
-                    wfe = (
-                        oos_return / max(is_return, 0.1)
-                        if is_return > 0 else 0.0
+                h = "=" * 78
+                report_lines.extend([
+                    "", h,
+                    "  实盘推荐参数 (按OOS Sharpe排序)",
+                    h,
+                    f"{'排名':>4}  {'IS适应度':>9}  {'OOS Sharpe':>10}  {'OOS收益%':>9}  {'OOS回撤%':>9}  {'OOS交易':>7}  {'OOS胜率':>7}",
+                    "-" * 78,
+                ])
+                for e in valid_evals:
+                    report_lines.append(
+                        f"{e['rank']:>4}  "
+                        f"{e['is_fitness']:>9.4f}  "
+                        f"{e['oos_sharpe']:>10.4f}  "
+                        f"{e['oos_return']:>9.2f}  "
+                        f"{e['oos_dd']:>9.2f}  "
+                        f"{e['oos_trades']:>7}  "
+                        f"{e['oos_wr']*100:>6.1f}%"
                     )
-                    header = "=" * 60
-                    title = "  样本内 vs 样本外 对比"
-                    col_hdr = f"{'指标':<16}{'样本内(IS)':>14}{'样本外(OOS)':>14}"
-                    sep = "-" * 44
-                    lines = [
-                        header, title, header, col_hdr, sep,
-                        f"{'收益率%':<16}{is_return:>14.2f}{oos_return:>14.2f}",
-                        f"{'Sharpe':<16}{is_sharpe:>14.4f}{oos_sharpe:>14.4f}",
-                        f"{'最大回撤%':<16}{is_dd:>14.2f}{oos_dd:>14.2f}",
-                        f"{'胜率%':<16}{is_wr*100:>13.1f}{oos_wr*100:>14.1f}",
-                        f"{'交易笔数':<16}{is_trades:>14}{oos_trades:>14}",
-                        sep,
-                        f"{'WFE':<16}{'':>14}{wfe:>14.2f}",
-                    ]
+                report_lines.append("-" * 78)
+
+                if valid_evals:
+                    best_live = valid_evals[0]
+                    wfe = (best_live["oos_return"] / max(best_live["is_return"], 0.1)
+                           if best_live["is_return"] > 0 else 0.0)
                     if wfe > 0.6:
                         wfe_note = "✓ 泛化良好"
                     elif wfe > 0.3:
                         wfe_note = "△ 可接受"
                     else:
                         wfe_note = "✗ 可能过拟合"
-                    lines.append(f"{'':<16}{'':>14}{wfe_note:>14}")
-                    lines.append(header)
-                    for line in lines:
-                        print(line, file=sys.stderr)
-                    report_lines.extend(lines)
-                    report_lines.append("")
-                else:
-                    print(
-                        f"[验证] 评估失败: {val_result['error']}",
-                        file=sys.stderr,
-                    )
+                    report_lines.append(f"  推荐实盘参数: #{best_live['rank']}")
+                    report_lines.append(f"  OOS Sharpe={best_live['oos_sharpe']:.4f}  收益率={best_live['oos_return']:.2f}%  回撤={best_live['oos_dd']:.2f}%  交易={best_live['oos_trades']}")
+                    report_lines.append(f"  WFE={wfe:.2f}  {wfe_note}")
+
+                report_lines.append(h)
+
+                for line in report_lines:
+                    print(line, file=sys.stderr)
+
+                # ── 保存CSV ─────────────────────────────
+                csv_path = os.path.join(args.output, "live_recommendation.csv")
+                param_keys = sorted(set(
+                    k for e in valid_evals
+                    for k in e.get("params", {})
+                ))
+                with open(csv_path, "w", newline="", encoding="utf-8") as f:
+                    import csv as csv_mod
+                    fields = ["rank", "is_fitness", "oos_sharpe", "oos_return_pct",
+                              "oos_max_dd", "oos_trades", "oos_wr", "oos_pf"] + param_keys
+                    w = csv_mod.DictWriter(f, fieldnames=fields)
+                    w.writeheader()
+                    for e in valid_evals:
+                        row = {k: e.get(k, "") for k in fields[:8]}
+                        for pk in param_keys:
+                            row[pk] = e.get("params", {}).get(pk, "")
+                        w.writerow(row)
+                print(f"[验证] 推荐参数已保存至 {os.path.abspath(csv_path)}",
+                      file=sys.stderr)
+
+                # ── 错误条目 ────────────────────────────
+                err_evals = [e for e in oos_evaluations if "error" in e]
+                if err_evals:
+                    print(f"[验证] {len(err_evals)} 个参数OOS评估失败:",
+                          file=sys.stderr)
+                    for e in err_evals:
+                        print(f"  #{e['rank']}: {e['error']}", file=sys.stderr)
 
                     # ── Walk-Forward 分析 ──────────────────────────
                 try:

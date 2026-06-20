@@ -77,6 +77,7 @@ class OptimizerConfig:
     storage: str = "sqlite:///optimize.db"
     optimize_start: str = "2010-01-01"
     optimize_end: str = "2022-12-31"
+    tiers: set[int] | None = None  # 层级过滤 — None=全部层级
 
 
 # ---------------------------------------------------------------------------
@@ -84,15 +85,20 @@ class OptimizerConfig:
 # ---------------------------------------------------------------------------
 
 
-def create_param_specs() -> list[ParamSpec]:
-    """创建13个可优化参数的规格定义，按影响度分为3层。
+def create_param_specs(tiers: set[int] | None = None) -> list[ParamSpec]:
+    """创建13个可优化参数的规格定义，按影响度分为3层，可按层级过滤。
 
     Tier 1（高影响，5个） — 直接决定盈亏空间的核心参数。
     Tier 2（中影响，5个） — 指标计算周期，影响信号质量。
     Tier 3（低影响，3个） — 微调参数，对最终结果影响较小。
 
+    参数:
+        tiers: 层级集合，如 ``{1, 2}`` 仅返回 Tier 1+2 参数。
+               ``None``（默认）返回全部13个参数。
+
     返回:
-        list[ParamSpec]: 按 tier 升序排列的13个参数规格。
+        list[ParamSpec]: 按 tier 升序排列的参数规格列表；
+                         若 ``tiers`` 不为 ``None`` 则仅包含匹配层级的参数。
     """
     specs: list[ParamSpec] = []
 
@@ -179,6 +185,10 @@ def create_param_specs() -> list[ParamSpec]:
         low=1, high=20, step=1, default=5, tier=3,
         description="挂单过期K线数 — 未成交Buy Stop在N根K线后自动撤销",
     ))
+
+    # ── 按层级过滤 ──────────────────────────────────────────
+    if tiers is not None:
+        specs = [s for s in specs if s.tier in tiers]
 
     return specs
 
@@ -629,6 +639,64 @@ def calmar_sharpe_fitness(result: BacktestResult, summary: dict) -> float:
     return calmar / 5.0 + sharpe
 
 
+def _oos_sharpe_fitness(
+    oos_result: BacktestResult, oos_summary: dict,
+) -> float:
+    """OOS Sharpe 适应度函数 — 严格门控。
+
+    使用样本外数据进行评分。OOS Sharpe < 0 直接否决。
+
+    参数:
+        oos_result:  BacktestResult 对象。
+        oos_summary: compute_summary() 返回的指标字典。
+
+    返回:
+        float: OOS Sharpe 比率；若门控失败则返回 -999.0。
+    """
+    # 严格门控
+    if len(oos_result.trades) < 20:
+        return -999.0
+    if oos_summary["profit_factor"] < 1.0:
+        return -999.0
+    if oos_summary["max_drawdown_pct"] > 35.0:
+        return -999.0
+    oos_sharpe = oos_summary["sharpe_ratio"]
+    if oos_sharpe < 0:
+        return -999.0
+    if oos_summary["total_return_pct"] < 0:
+        return -999.0
+    return oos_sharpe
+
+
+def _oos_composite_fitness(
+    oos_result: BacktestResult, oos_summary: dict,
+) -> float:
+    """OOS 复合适应度函数 — OOS Calmar/5 + OOS Sharpe。
+
+    参数:
+        oos_result:  BacktestResult 对象。
+        oos_summary: compute_summary() 返回的指标字典。
+
+    返回:
+        float: 复合评分；若门控失败则返回 -999.0。
+    """
+    if len(oos_result.trades) < 20:
+        return -999.0
+    if oos_summary["profit_factor"] < 1.0:
+        return -999.0
+    if oos_summary["max_drawdown_pct"] > 35.0:
+        return -999.0
+    oos_sharpe = oos_summary["sharpe_ratio"]
+    if oos_sharpe < 0:
+        return -999.0
+    if oos_summary["total_return_pct"] < 0:
+        return -999.0
+    calmar = oos_summary["total_return_pct"] / max(oos_summary["max_drawdown_pct"], 0.1)
+    if calmar < 0:
+        return -999.0
+    return calmar / 5.0 + oos_sharpe
+
+
 def _calmar_only_fitness(result: BacktestResult, summary: dict) -> float:
     """纯Calmar比率适应度 — 仅使用总收益率/最大回撤。
 
@@ -697,10 +765,14 @@ def score_trial(eval_result: dict, fitness_fn: str = "composite") -> float:
     参数:
         eval_result: :func:`evaluate_trial` 返回的结果字典。
                      必须包含 ``"result"`` 和 ``"summary"`` 键。
+                     若使用 OOS 适应度函数，还需包含 ``"oos_result"``
+                     和 ``"oos_summary"`` 键。
         fitness_fn:  适应度函数选择:
                      - ``"calmar"`` — 纯Calmar比率
                      - ``"sharpe"`` — 纯夏普比率
                      - ``"composite"`` — Calmar+Sharpe复合得分（默认）
+                     - ``"oos_sharpe"`` — OOS Sharpe（需提供 OOS 结果）
+                     - ``"oos_composite"`` — OOS Calmar/5 + Sharpe（需提供 OOS 结果）
 
     返回:
         float: 适应度得分；若试验出现异常则返回 ``-999.0``。
@@ -712,6 +784,20 @@ def score_trial(eval_result: dict, fitness_fn: str = "composite") -> float:
     summary = eval_result.get("summary")
     if result is None or summary is None:
         return -999.0
+
+    if fitness_fn == "oos_sharpe":
+        oos_result = eval_result.get("oos_result")
+        oos_summary = eval_result.get("oos_summary")
+        if oos_result is None or oos_summary is None:
+            return -999.0
+        return _oos_sharpe_fitness(oos_result, oos_summary)
+
+    if fitness_fn == "oos_composite":
+        oos_result = eval_result.get("oos_result")
+        oos_summary = eval_result.get("oos_summary")
+        if oos_result is None or oos_summary is None:
+            return -999.0
+        return _oos_composite_fitness(oos_result, oos_summary)
 
     if fitness_fn == "calmar":
         return _calmar_only_fitness(result, summary)
@@ -1021,6 +1107,94 @@ def _build_checkpoint_row(result: dict, param_keys: list[str]) -> dict:
 def _grid_worker_wrapper(args: tuple) -> dict:
     """imap_unordered兼容包装器 — 将元组解包传递给 _grid_worker。"""
     return _grid_worker(*args)
+
+
+# ---------------------------------------------------------------------------
+# T4: 样本内外联合评估
+# ---------------------------------------------------------------------------
+
+
+def evaluate_trial_oos(
+    trial_params: dict[str, float],
+    base_config: dict,
+    is_data: dict[str, np.ndarray],
+    oos_data: dict[str, np.ndarray],
+    cache: IndicatorCache | None = None,
+) -> dict:
+    """在样本内和样本外数据上分别评估同一组参数。
+
+    先对IS数据运行完整回测，再用相同参数对OOS数据运行回测。
+    返回包含两组结果的字典。
+
+    参数:
+        trial_params: 扁平化的参数字典。
+        base_config:  基础配置（将被深拷贝并覆盖）。
+        is_data:      样本内数据字典。
+        oos_data:     样本外数据字典。
+        cache:        可选的指标预计算缓存。
+
+    返回:
+        dict: {
+            "is_result": BacktestResult, "is_summary": dict,
+            "oos_result": BacktestResult, "oos_summary": dict,
+            "result": BacktestResult, "summary": dict,  # 兼容 score_trial
+            "params": dict,
+        } 或 {"error": str}
+    """
+    cfg = apply_params(base_config, trial_params)
+
+    # ── IS 评估 ───────────────────────────────────────────
+    is_d = dict(is_data)
+    try:
+        psar = calc_psar(is_d["high"], is_d["low"],
+                          cfg["psar"]["step"], cfg["psar"]["maximum"])
+        atr_short = calc_atr(is_d["high"], is_d["low"], is_d["close"],
+                              cfg["atr"]["short_period"])
+        atr_long = calc_atr(is_d["high"], is_d["low"], is_d["close"],
+                             cfg["atr"]["long_period"])
+        macd_line, signal_line, histogram = calc_macd(
+            is_d["close"],
+            cfg["macd"]["fast"], cfg["macd"]["slow"], cfg["macd"]["signal"],
+        )
+        signals = generate_signals(
+            is_d["high"], is_d["low"], is_d["close"],
+            psar, histogram, atr_short, atr_long, cfg,
+        )
+        is_d["atr_short"] = atr_short
+        is_result = run_backtest(is_d, signals, cfg)
+        is_summary = compute_summary(is_result, initial_capital=10000.0)
+    except Exception as exc:
+        return {"error": f"IS评估失败: {exc}"}
+
+    # ── OOS 评估（相同参数） ──────────────────────────────
+    oos_d = dict(oos_data)
+    try:
+        psar_oos = calc_psar(oos_d["high"], oos_d["low"],
+                              cfg["psar"]["step"], cfg["psar"]["maximum"])
+        atr_short_oos = calc_atr(oos_d["high"], oos_d["low"], oos_d["close"],
+                                  cfg["atr"]["short_period"])
+        atr_long_oos = calc_atr(oos_d["high"], oos_d["low"], oos_d["close"],
+                                 cfg["atr"]["long_period"])
+        macd_line_oos, signal_line_oos, hist_oos = calc_macd(
+            oos_d["close"],
+            cfg["macd"]["fast"], cfg["macd"]["slow"], cfg["macd"]["signal"],
+        )
+        signals_oos = generate_signals(
+            oos_d["high"], oos_d["low"], oos_d["close"],
+            psar_oos, hist_oos, atr_short_oos, atr_long_oos, cfg,
+        )
+        oos_d["atr_short"] = atr_short_oos
+        oos_result = run_backtest(oos_d, signals_oos, cfg)
+        oos_summary = compute_summary(oos_result, initial_capital=10000.0)
+    except Exception as exc:
+        return {"error": f"OOS评估失败: {exc}"}
+
+    return {
+        "is_result": is_result, "is_summary": is_summary,
+        "oos_result": oos_result, "oos_summary": oos_summary,
+        "result": is_result, "summary": is_summary,  # 兼容 score_trial 门控检查
+        "params": trial_params,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1334,6 +1508,7 @@ def run_optuna_study(
     study_name: str = "gold_ea_optimize",
     storage: str = "sqlite:///optimize.db",
     verbose: bool = True,
+    validate_data: dict[str, np.ndarray] | None = None,
 ) -> list[dict]:
     """Optuna TPESampler贝叶斯优化 — 智能采样13维参数空间。
 
@@ -1349,16 +1524,21 @@ def run_optuna_study(
         5. 从 study 中提取全部试验并排名
 
     参数:
-        specs:       :func:`create_param_specs` 返回的参数规格列表。
-        base_config: 基准嵌套配置字典（来自YAML文件）。
-        data:        优化窗口内的数据集字典（应已切片到优化区间）。
-        n_trials:    最大试验次数（默认500）。
-        n_jobs:      并行工作进程数（默认4）。
-        fitness_fn:  适应度函数选择 — ``"calmar"`` / ``"sharpe"`` / ``"composite"``（默认）。
-        study_name:  Optuna 实验名称，用于 SQLite 持久化和断点续跑。
-        storage:     Optuna 存储后端，默认 ``"sqlite:///optimize.db"``。
-                     重新运行相同 ``study_name`` + ``storage`` 时会自动加载已有试验。
-        verbose:     若为 ``True``，每10次试验输出进度信息。
+        specs:          :func:`create_param_specs` 返回的参数规格列表。
+        base_config:    基准嵌套配置字典（来自YAML文件）。
+        data:           优化窗口内的数据集字典（应已切片到优化区间）。
+        n_trials:       最大试验次数（默认500）。
+        n_jobs:         并行工作进程数（默认4）。
+        fitness_fn:     适应度函数选择 — ``"calmar"`` / ``"sharpe"`` /
+                        ``"composite"`` / ``"oos_sharpe"`` / ``"oos_composite"``（默认 ``"composite"``）。
+                        若使用 ``"oos_*"`` 适应度则必须同时提供 ``validate_data``。
+        study_name:     Optuna 实验名称，用于 SQLite 持久化和断点续跑。
+        storage:        Optuna 存储后端，默认 ``"sqlite:///optimize.db"``。
+                        重新运行相同 ``study_name`` + ``storage`` 时会自动加载已有试验。
+        verbose:        若为 ``True``，每10次试验输出进度信息。
+        validate_data:  可选，样本外验证数据集字典。
+                        若提供则启用OOS模式 — 每次试验同时对IS和OOS数据评估，
+                        适应度评分基于OOS结果。若为 ``None`` 则保持原有纯IS优化行为。
 
     返回:
         list[dict]: 按适应度降序排列的试验结果列表，与 :func:`rank_results` 格式一致。
@@ -1427,14 +1607,22 @@ def run_optuna_study(
 
         # ── 评估 — 浅拷贝数据防止atr_short污染 ─────────
         local_data = dict(data)
-        eval_result = evaluate_trial(trial_params, base_config, local_data)
 
-        if "error" in eval_result:
-            # 评估异常 — 返回极低分让optuna自动避开
-            return -9999.0
-
-        # ── 将回测摘要存入user_attrs供后续提取 ──────────
-        trial.set_user_attr("summary", eval_result["summary"])
+        if validate_data is not None:
+            # OOS 模式 — 同时评估IS和OOS
+            eval_result = evaluate_trial_oos(
+                trial_params, base_config, local_data, validate_data,
+            )
+            if "error" in eval_result:
+                return -9999.0
+            trial.set_user_attr("is_summary", eval_result["is_summary"])
+            trial.set_user_attr("oos_summary", eval_result["oos_summary"])
+            trial.set_user_attr("summary", eval_result["oos_summary"])
+        else:
+            eval_result = evaluate_trial(trial_params, base_config, local_data)
+            if "error" in eval_result:
+                return -9999.0
+            trial.set_user_attr("summary", eval_result["summary"])
 
         fitness = score_trial(eval_result, fitness_fn)
         return fitness
@@ -1480,7 +1668,7 @@ def run_optuna_study(
         if t.state != optuna.trial.TrialState.COMPLETE:
             continue
 
-        summary = t.user_attrs.get("summary")
+        summary = t.user_attrs.get("oos_summary") or t.user_attrs.get("summary")
         trial_params = t.params
         # 消除IEEE 754显示精度误差
         for spec in specs:

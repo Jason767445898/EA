@@ -22,15 +22,21 @@ macd:
 risk:
   short_fixed_trail_points: 200 # Fixed trailing stop distance for short positions (in points, 1 point = $0.01 for XAUUSD)  200
   buy_stop_offset_points: 20 # Buy Stop pending order offset above signal bar's high (in points)  20
+  long_entry_price_mode: signal_high # Long Buy Stop base: signal_high or sar
   fixed_lot_size: 0.1 # Fixed position size in lots                          0.1
+  position_sizing: risk_pct # fixed or risk_pct
+  risk_per_trade_pct: 1.0 # Percent of current equity risked per trade when position_sizing=risk_pct
+  min_lot_size: 0.01 # Minimum lot size
+  max_lot_size: 10.0 # Maximum lot size
+  lot_step: 0.01 # Lot size rounding step
   allow_hedging: false # Whether to allow simultaneous long+short positions  false
   allow_pyramiding: false # Whether to allow adding to existing positions  false
   pending_order_expiry_bars: 5 # Cancel unfilled Buy Stop orders after this many bars  5
 
 # Execution cost model
 execution:
-  entry_commission: 3.5 # Commission charged when opening a trade, account currency
-  exit_commission: 3.5 # Commission charged when closing a trade, account currency
+  entry_commission: 3.5 # Commission per 1.0 lot charged when opening a trade, account currency
+  exit_commission: 3.5 # Commission per 1.0 lot charged when closing a trade, account currency
   spread_points: 10 # Typical XAUUSD spread in points, 1 point = $0.01
   slippage_points: 2 # Conservative slippage assumption in points
   long_swap_per_lot_per_day: -30.0 # Overnight swap per 1.0 lot per 24h for long positions

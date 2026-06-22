@@ -38,7 +38,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "risk": {
         "short_fixed_trail_points": 200,
         "buy_stop_offset_points": 20,
+        "long_entry_price_mode": "signal_high",
         "fixed_lot_size": 0.1,
+        "position_sizing": "risk_pct",
+        "risk_per_trade_pct": 1.0,
+        "min_lot_size": 0.01,
+        "max_lot_size": 10.0,
+        "lot_step": 0.01,
         "allow_hedging": False,
         "allow_pyramiding": False,
         "pending_order_expiry_bars": 5,
@@ -151,6 +157,16 @@ def _validate_config(config: dict) -> None:
     risk = config.get("risk", {})
 
     _must_be_positive(risk.get("fixed_lot_size", 0), "risk.fixed_lot_size")
+    _must_be_positive(risk.get("risk_per_trade_pct", 0), "risk.risk_per_trade_pct")
+    _must_be_positive(risk.get("min_lot_size", 0), "risk.min_lot_size")
+    _must_be_positive(risk.get("max_lot_size", 0), "risk.max_lot_size")
+    _must_be_positive(risk.get("lot_step", 0), "risk.lot_step")
+    if risk.get("min_lot_size", 0) > risk.get("max_lot_size", 0):
+        _fail("risk.min_lot_size", "必须 <= risk.max_lot_size")
+    if risk.get("position_sizing") not in ("fixed", "risk_pct"):
+        _fail("risk.position_sizing", "必须是 'fixed' 或 'risk_pct'")
+    if risk.get("long_entry_price_mode") not in ("signal_high", "sar"):
+        _fail("risk.long_entry_price_mode", "必须是 'signal_high' 或 'sar'")
     _must_be_positive(risk.get("short_fixed_trail_points", 0),
                       "risk.short_fixed_trail_points")
     _must_be_positive(risk.get("buy_stop_offset_points", 0),

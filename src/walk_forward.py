@@ -39,8 +39,8 @@ from src.data_loader import filter_dates
 from src.optimizer import (
     ParamSpec,
     evaluate_trial,
-    generate_grid_vectors,
     score_trial,
+    validate_trial_params,
 )
 
 
@@ -74,6 +74,7 @@ class WalkForwardConfig:
     window_trials: int = 80
     optimize_tiers: tuple[int, ...] = (1,)
     random_seed: int = 42
+    verbose: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -220,16 +221,23 @@ def _optimize_window_params(
     window_index: int,
 ) -> dict | None:
     """在单个训练窗口内重新优化参数并返回最佳评估。"""
-    tiers = list(wf_config.optimize_tiers)
-    vectors = generate_grid_vectors(specs, tier=tiers)
+    target_specs = [s for s in specs if s.tier in set(wf_config.optimize_tiers)]
     default_params = _base_config_to_flat_params(base_config)
 
     candidates: list[dict[str, float]] = []
-    if vectors:
-        rng = np.random.default_rng(wf_config.random_seed + window_index)
-        sample_size = min(max(wf_config.window_trials, 1), len(vectors))
-        indices = rng.choice(len(vectors), size=sample_size, replace=False)
-        candidates.extend(vectors[int(i)] for i in indices)
+    rng = np.random.default_rng(wf_config.random_seed + window_index)
+    max_attempts = max(100, wf_config.window_trials * 20)
+    attempts = 0
+    seen: set[tuple[tuple[str, float], ...]] = set()
+    while len(candidates) < max(wf_config.window_trials, 1) and attempts < max_attempts:
+        attempts += 1
+        params = _sample_params(target_specs, rng)
+        signature = tuple(sorted(params.items()))
+        if signature in seen:
+            continue
+        seen.add(signature)
+        if validate_trial_params(params):
+            candidates.append(params)
 
     candidates.append({
         key: value
@@ -248,6 +256,24 @@ def _optimize_window_params(
             best_eval = eval_result
 
     return best_eval
+
+
+def _sample_params(specs: list[ParamSpec], rng: np.random.Generator) -> dict[str, float]:
+    """按ParamSpec直接随机采样一组参数，避免生成巨大笛卡尔网格。"""
+    params: dict[str, float] = {}
+    for spec in specs:
+        if spec.kind == "int":
+            low = int(spec.low)
+            high = int(spec.high)
+            params[spec.name] = int(rng.integers(low, high + 1))
+        else:
+            steps = int(round((spec.high - spec.low) / spec.step))
+            idx = int(rng.integers(0, steps + 1))
+            value = spec.low + idx * spec.step
+            step_str = str(spec.step)
+            decimals = len(step_str.split(".")[1]) if "." in step_str else 0
+            params[spec.name] = round(value, decimals)
+    return params
 
 
 def run_walk_forward(
@@ -288,6 +314,13 @@ def run_walk_forward(
     window_results: list[dict] = []
 
     for idx, (train_data, test_data) in enumerate(windows):
+        if wf_config.verbose:
+            print(
+                f"[Walk-Forward] 窗口 {idx + 1}/{len(windows)}: "
+                f"训练 {len(train_data['date'])} 根, 测试 {len(test_data['date'])} 根, "
+                f"采样 {wf_config.window_trials} 组参数",
+                flush=True,
+            )
         train_eval = _optimize_window_params(
             specs, base_config, train_data, wf_config, idx,
         )

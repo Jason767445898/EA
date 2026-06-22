@@ -136,6 +136,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=80,
         help="Walk-Forward每个训练窗口采样优化的参数组合数 (默认: 80)",
     )
+    parser.add_argument(
+        "--skip-walk-forward",
+        action="store_true",
+        help="验证阶段跳过Walk-Forward分析，仅输出OOS推荐表",
+    )
 
     return parser.parse_args(argv)
 
@@ -423,7 +428,16 @@ def main(argv: list[str] | None = None) -> int:
                     w = csv_mod.DictWriter(f, fieldnames=fields)
                     w.writeheader()
                     for e in valid_evals:
-                        row = {k: e.get(k, "") for k in fields[:8]}
+                        row = {
+                            "rank": e.get("rank", ""),
+                            "is_fitness": e.get("is_fitness", ""),
+                            "oos_sharpe": e.get("oos_sharpe", ""),
+                            "oos_return_pct": e.get("oos_return", ""),
+                            "oos_max_dd": e.get("oos_dd", ""),
+                            "oos_trades": e.get("oos_trades", ""),
+                            "oos_wr": e.get("oos_wr", ""),
+                            "oos_pf": e.get("oos_pf", ""),
+                        }
                         for pk in param_keys:
                             row[pk] = e.get("params", {}).get(pk, "")
                         w.writerow(row)
@@ -438,49 +452,50 @@ def main(argv: list[str] | None = None) -> int:
                     for e in err_evals:
                         print(f"  #{e['rank']}: {e['error']}", file=sys.stderr)
 
-                    # ── Walk-Forward 分析 ──────────────────────────
-                try:
-                    from src.walk_forward import (
-                        WalkForwardConfig, run_walk_forward,
-                        compute_parameter_stability, compute_dsr,
-                    )
-                    wf_cfg = WalkForwardConfig(
-                        train_years=5, test_years=1, step_years=1,
-                        fitness_fn=args.fitness,
-                        window_trials=args.wf_window_trials,
-                        optimize_tiers=tuple(sorted(tiers_set)),
-                    )
-                    full_data = load_csv(args.data)
-                    full_data = filter_dates(
-                        full_data, args.start, args.validate_end,
-                    )
-                    wf_result = run_walk_forward(
-                        specs, config, full_data, wf_cfg, n_jobs=1,
-                    )
-                    if wf_result.window_results:
-                        wf_hdr = "=" * 78
-                        wf_title = "  步行前进分析 (Walk-Forward)"
-                        wf_report = [
-                            "", wf_hdr, wf_title, wf_hdr,
-                            f"  窗口数: {len(wf_result.window_results)}",
-                            f"  WFE: {wf_result.wfe:.4f}",
-                            f"  OOS Sharpe: {wf_result.oos_sharpe_mean:.4f}"
-                            f" ± {wf_result.oos_sharpe_std:.4f}",
-                            f"  参数稳定性: {wf_result.param_stability:.4f}"
-                            f"{' ⚠️' if wf_result.param_stability_warning else ''}",
-                            f"  DSR: {wf_result.dsr:.4f}"
-                            f" (p={wf_result.dsr_pvalue:.4f})",
-                            wf_hdr,
-                        ]
-                        for line in wf_report:
-                            print(line, file=sys.stderr)
-                        report_lines.extend(wf_report)
-                        report_lines.append("")
-                except Exception as exc:
-                    print(
-                        f"[验证] Walk-Forward 分析失败: {exc}",
-                        file=sys.stderr,
-                    )
+                # ── Walk-Forward 分析 ──────────────────────────
+                if args.skip_walk_forward:
+                    print("[验证] 已跳过 Walk-Forward 分析 (--skip-walk-forward)", file=sys.stderr)
+                else:
+                    try:
+                        from src.walk_forward import WalkForwardConfig, run_walk_forward
+                        wf_cfg = WalkForwardConfig(
+                            train_years=5, test_years=1, step_years=1,
+                            fitness_fn=args.fitness,
+                            window_trials=args.wf_window_trials,
+                            optimize_tiers=tuple(sorted(tiers_set)),
+                            verbose=True,
+                        )
+                        full_data = load_csv(args.data)
+                        full_data = filter_dates(
+                            full_data, args.start, args.validate_end,
+                        )
+                        wf_result = run_walk_forward(
+                            specs, config, full_data, wf_cfg, n_jobs=1,
+                        )
+                        if wf_result.window_results:
+                            wf_hdr = "=" * 78
+                            wf_title = "  步行前进分析 (Walk-Forward)"
+                            wf_report = [
+                                "", wf_hdr, wf_title, wf_hdr,
+                                f"  窗口数: {len(wf_result.window_results)}",
+                                f"  WFE: {wf_result.wfe:.4f}",
+                                f"  OOS Sharpe: {wf_result.oos_sharpe_mean:.4f}"
+                                f" ± {wf_result.oos_sharpe_std:.4f}",
+                                f"  参数稳定性: {wf_result.param_stability:.4f}"
+                                f"{' ⚠️' if wf_result.param_stability_warning else ''}",
+                                f"  DSR: {wf_result.dsr:.4f}"
+                                f" (p={wf_result.dsr_pvalue:.4f})",
+                                wf_hdr,
+                            ]
+                            for line in wf_report:
+                                print(line, file=sys.stderr)
+                            report_lines.extend(wf_report)
+                            report_lines.append("")
+                    except Exception as exc:
+                        print(
+                            f"[验证] Walk-Forward 分析失败: {exc}",
+                            file=sys.stderr,
+                        )
 
                 # ── 保存验证报告 ──────────────────────────────
                 if report_lines:

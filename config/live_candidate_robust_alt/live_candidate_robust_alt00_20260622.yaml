@@ -1,0 +1,49 @@
+# 非对称双驱黄金EA — 实盘候选参数
+# 来源: output_optimize_wf_v1/optuna_top20.csv 第14名，经多区间复核筛选
+# 风险档位: 每笔风险0.5%，用于模拟盘/小资金起步；不覆盖默认配置
+
+atr:
+  short_period: 8
+  long_period: 94
+  sl_multiplier: 2.5
+  tp_multiplier: 2.0
+  long_trail_multiplier: 1.4
+
+psar:
+  step: 0.02
+  maximum: 0.4
+
+macd:
+  fast: 7
+  slow: 31
+  signal: 15
+
+risk:
+  short_fixed_trail_points: 472
+  buy_stop_offset_points: 47
+  long_entry_price_mode: signal_high
+  fixed_lot_size: 0.1
+  position_sizing: risk_pct
+  risk_per_trade_pct: 0.5
+  min_lot_size: 0.01
+  max_lot_size: 10.0
+  lot_step: 0.01
+  allow_hedging: false
+  allow_pyramiding: false
+  pending_order_expiry_bars: 14
+
+execution:
+  entry_commission: 3.5
+  exit_commission: 3.5
+  spread_points: 10
+  slippage_points: 2
+  long_swap_per_lot_per_day: -30.0
+  short_swap_per_lot_per_day: -10.0
+
+news_filter:
+  enabled: true
+  avoid_windows:
+    - name: "美国重要数据默认窗口"
+      weekday: 4
+      start: "20:00"
+      end: "22:00"

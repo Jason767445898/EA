@@ -1,51 +1,105 @@
-# AGENTS.md — 非对称双驱黄金EA
+# PROJECT KNOWLEDGE BASE
 
-## What this is
+**Generated:** 2026-06-22
+**Commit:** 2976040
+**Branch:** main
 
-一个完全实现的 XAUUSD（黄金）H1 回测系统和参数优化器：纯 Python、零框架依赖、逐根 K 线仿真，采用非对称做多/做空触发器，内置 Optuna 贝叶斯超参数优化。仓库包含：
+## OVERVIEW
+XAUUSD H1 量化回测系统 — 非对称双驱策略。Pure Python (NumPy + Pandas), zero-framework, bar-by-bar simulation backtest. 2010–2025, ~93k H1 bars.
 
-- `src/` — 回测引擎 + 参数优化器（CLI 入口 → 数据加载 → 指标 → 信号 → 回测 → 优化 → 报告）
-- `src/walk_forward.py` — 步行前进分析（WFE/参数稳定性/DSR 反过拟合验证）
-- `config/default.yaml` — 33 configurable parameters with sensible defaults
-- `tests/` — 216 个单元 + 集成测试，零失败
-- `data/XAUUSD_H1_data.csv` — ~125K rows of H1 OHLCV from 2004–2026 for backtesting
-- `docs/strategy/非对称双驱黄金EA.md` — Original strategy spec (Chinese)
-- `tests/test_optimizer.py` — 45 个优化器单元 + 集成测试
-- `tests/test_walk_forward.py` — 11 个步行前进单元 + 集成测试
+## STRUCTURE
+```
+EA/
+├── src/           # Application code (11 modules, ~5k LOC)
+├── config/        # YAML strategy configs (default + live candidate variants)
+├── tests/         # pytest suite (10 files, ~5k LOC, 222 tests)
+├── docs/          # Strategy specs, optimization guide, audit report
+├── data/          # XAUUSD_H1_data.csv (125k rows, 2004–2026)
+├── archive/       # Backup configs
+├── media/         # Video + transcripts
+├── output*/       # Generated backtest/optimization results (gitignored)
+└── .codex_transcribe/ # Bundled transcription toolchain (not project code)
+```
 
-## Data format
+## WHERE TO LOOK
+| Task | Location | Notes |
+|------|----------|-------|
+| Entry point (backtest) | `src/main.py` | CLI, argparse, full pipeline orchestration |
+| Entry point (optimize) | `src/optimize_cli.py` | Optuna/grid search CLI |
+| Configuration | `config/default.yaml` + `src/config.py` | Default values, YAML deep-merge, validation |
+| Strategy signals | `src/strategy.py` | Core: asymmetric long/short signals, trailing stops |
+| Backtest engine | `src/backtest.py` | Bar-by-bar simulation, pending orders, cost model |
+| Indicators | `src/indicators.py` | PSAR, MACD, ATR (pure NumPy, no pandas) |
+| Parameter optimization | `src/optimizer.py` | 13-param spec, grid + Optuna TPE, fitness functions |
+| Walk-Forward | `src/walk_forward.py` | WFE, param stability, DSR, rolling IS/OOS windows |
+| Reports | `src/reporting.py` | Trade CSV, equity CSV, equity curve PNG, summary report |
+| Strategy spec (authoritative) | `docs/strategy/非对称双驱黄金EA.md` | Overrides README summaries in case of conflict |
+| Optimization guide | `docs/optimization/参数优化全流程命令.md` | CLI recipes, anti-pitfall notes |
 
-- **Semicolon-delimited**: `Date;Open;High;Low;Close;Volume`
-- **Timestamps**: `YYYY.MM.DD HH:MM` (broker time, likely GMT+2/GMT+3)
-- **Prices**: Already in decimal dollar form (e.g., `383.8` = $383.80, `4881.81` = $4881.81). No integer conversion needed.
-- **Volume**: Integer tick volume. The spec does not use this column.
-- **Coverage**: 125,207 lines total (1 header + 125,206 data rows). 2004-06-11 through 2026-01-30.
-  - Note: The spec says "测试区间 2010–2025", so the backtest window is narrower than the full dataset.
+## CODE MAP
+| Symbol | Type | Location | Role |
+|--------|------|----------|------|
+| `Signal` | dataclass | `src/strategy.py` | Entry signal with bar_index, entry/sl/tp prices |
+| `Position` | dataclass | `src/backtest.py` | Active position state (direction, entry, stops, highest/lowest) |
+| `Trade` | dataclass | `src/backtest.py` | Closed trade record for reporting |
+| `ParamSpec` | dataclass | `src/optimizer.py` | Single optimizable parameter definition |
+| `DEFAULT_CONFIG` | dict | `src/config.py` | Authoritative default values (single source of truth) |
+| `load_config()` | function | `src/config.py` | YAML → deep-merged dict with validation |
+| `parse_args()` | function | `src/main.py` | CLI argument parser |
+| `generate_signals()` | function | `src/strategy.py` | Long/short signal generation (no look-ahead) |
+| `run_backtest()` | function | `src/backtest.py` | Bar-by-bar simulation engine |
+| `calc_psar() / calc_atr() / calc_macd()` | functions | `src/indicators.py` | Pure NumPy indicator calculations |
+| `compute_summary()` | function | `src/reporting.py` | Trade statistics aggregation |
+| `create_param_specs()` | function | `src/optimizer.py` | Returns 13-tiered ParamSpec list |
 
-## Key constraints from the spec
+## CONVENTIONS
+- **Pure NumPy in indicators/strategy**: No pandas DataFrames in `indicators.py` or `strategy.py`. Data is raw NumPy arrays.
+- **All numeric params from config**: Never hardcode numbers. Read from the config dict passed through function signatures.
+- **`from __future__ import annotations`** in every module.
+- **Chinese docstrings + English code**: Module/class docstrings in Chinese; identifiers and comments in English.
+- **Dataclass-based data types**: `Signal`, `Position`, `Trade`, `ParamSpec` are frozen/regular dataclasses.
+- **YAML deep-merge**: `config.py` merges user YAML over `DEFAULT_CONFIG` recursively.
+- **Bar index is int**: 0-based bar index throughout, not timestamps.
+- **No `typing` in runtime paths**: Use `from __future__ import annotations` so type hints don't incur import cost.
+- **Output dirs gitignored**: `output/`, `output_*`, `__pycache__/`, `.codex_transcribe/` all in `.gitignore`.
+- **Test helpers per-file**: No shared conftest.py — each test file has inline `_make_*()` helpers. Config override via `_make_cfg(**overrides)` with `copy.deepcopy(DEFAULT_CONFIG)`.
+- **No linting/formatting configured**: No ruff, black, flake8, or mypy configs exist. Code style is convention-driven.
 
-- **Long entry**: Parabolic SAR crosses above prior candle high → Buy Stop pending order.
-- **Short entry**: MACD crosses below zero line → market execution.
-- **Risk**: ATR-based initial stop-loss for both. Long trailing stop uses ATR; short trailing stop uses fixed pips (asymmetric by design).
-- Many parameters are **intentionally unspecified** in the spec (ATR periods, SAR step/max, MACD periods, lot sizing, trailing distances, filters). See the "待确定" tables in the design doc.
+## ANTI-PATTERNS (THIS PROJECT)
+- **DO NOT symmetrize long/short logic**: The asymmetric design (PSAR breakout vs MACD cross, dynamic vs fixed trailing) is intentional — merging them destroys the strategy.
+- **DO NOT hardcode numeric parameters**: All values (multipliers, periods, offsets, costs) must route through config.
+- **DO NOT use future data**: `generate_signals()` only sees data up to `bar_index`. `run_backtest()` executes on next bar's open.
+- **DO NOT use pandas in `indicators.py` or `strategy.py`**: Raw NumPy only.
+- **DO NOT skip `PYTHONPATH=.`**: Required for `src.` package resolution. All CLI examples include it.
+- **DO NOT modify `src/optimizer.py` tiering without updating Walk-Forward**: ParamSpec tier changes affect grid search granularity and WFA sampling.
 
-## For maintainers
+## UNIQUE STYLES
+- **Asymmetric by design**: Long and short paths are intentionally different — never refactor toward symmetry.
+- **Signal-to-execution separation**: `generate_signals()` identifies opportunities; `run_backtest()` executes with cost model, next-bar delay, and pending order expiry.
+- **Execution cost model**: Commission, spread, slippage, and swap are all per-lot scaled and configurable.
+- **Pending order system**: Buy Stop orders expire after `pending_order_expiry_bars` (default 5) if untriggered.
 
-- **Platform**: Python ≥ 3.9 with NumPy, Pandas, PyYAML, Matplotlib
-- **Entry point**: `python src/main.py --config config/default.yaml --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2025-12-31 --output output/`
-- **优化器入口点**：`python src/optimize_cli.py --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2022-12-31 --algo optuna --trials 500 --jobs 4`
-- **步行前进入口点**：从 `src/walk_forward` 导入 `run_walk_forward` 进行滚动窗口验证
-- **优化器测试**：`python -m pytest tests/test_optimizer.py -v`
-- **Run tests**: `python -m pytest tests/ -v`
-- **Set PYTHONPATH**: `PYTHONPATH=. python src/main.py ...` or equivalent
-- The spec doc (`docs/strategy/非对称双驱黄金EA.md`) is the **authoritative requirements source**. Do not make up the unknown parameters; treat them as configuration variables to expose in `config/default.yaml`.
-- **Preserve the asymmetric design**: different entry logic, different trailing-stop logic per direction. Do not collapse into symmetric logic.
-- All comments and docstrings are in Chinese. Keep them in Chinese.
+## COMMANDS
+```bash
+# Run backtest
+PYTHONPATH=. python src/main.py --config config/default.yaml --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2025-12-31 --output output/
 
-## Tooling
+# Run optimizer (recommended: Optuna + OOS target + auto WFA gating)
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2020-12-31 --validate-start 2021-01-01 --validate-end 2023-12-31 --algo optuna --trials 500 --jobs 4 --fitness oos_composite --wf-mode auto --output output_optimize_auto_wf_v1/
 
-- **Test runner**: pytest (configured via `pyproject.toml`)
-- **Dependencies**: numpy, pandas, pyyaml, matplotlib, pytest, optuna（贝叶斯优化）
-- **步行前进测试**：`python -m pytest tests/test_walk_forward.py -v`
-- No linter, formatter, or CI configured. Set up whatever additional tooling you need.
-- No git history. Initialize git and commit as needed.
+# Run all tests (222 tests)
+python -m pytest tests/ -v
+
+# Run fast tests only (skip slow optimizer/WFA integration tests)
+python -m pytest tests/ -v -m "not slow"
+
+# Run single test file
+python -m pytest tests/test_strategy.py -v
+```
+
+## NOTES
+- `config/default.yaml` is the **primary config** — canonical defaults live here AND in `src/config.py:DEFAULT_CONFIG`. The Python dict is the source of truth for defaults; the YAML documents them.
+- README references AGENTS.md but it was previously missing — this file is the first generation.
+- `--wf-mode auto` with `--fitness oos_composite` is the recommended one-step optimization workflow. Two-command workflows (grid then optuna separately) may produce inconsistent OOS results.
+- `PYTHONPATH=.` is mandatory for all CLI commands. Without it, `src.` imports fail.
+- macOS: optimization runs auto-enable `caffeinate -di` to prevent sleep.

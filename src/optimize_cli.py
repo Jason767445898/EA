@@ -353,12 +353,11 @@ def _apply_quality_filters(
     for r in results:
         if "error" in r:
             continue
-        if "fitness" not in r and "params" in r:
-            r["fitness"] = score_trial(r, fitness_fn)
-        if r.get("fitness", 0) <= 0:
+        fitness = r.get("fitness", -999.0)
+        if fitness <= 0:
             continue
-        summary = r.get("summary", {})
-        if summary.get("total_trades", 0) < 30:
+        trades = r.get("trades", 0)
+        if trades < 30:
             continue
         valid.append(r)
 
@@ -479,11 +478,14 @@ def _run_exhaustive_pipeline(
                 entry: dict = {"params": param_sets[i]}
                 if "error" in eval_result:
                     entry["error"] = eval_result["error"]
+                    entry["fitness"] = -999.0
                 else:
-                    entry["summary"] = eval_result.get("summary", {})
-                    entry["fitness"] = score_trial(
-                        eval_result, args.fitness,
-                    )
+                    entry["fitness"] = eval_result.get("fitness", -999.0)
+                    entry["sharpe"] = eval_result.get("sharpe", 0.0)
+                    entry["return_pct"] = eval_result.get("return_pct", 0.0)
+                    entry["trades"] = eval_result.get("trades", 0)
+                    entry["profit_factor"] = eval_result.get("profit_factor", 0.0)
+                    entry["win_rate"] = eval_result.get("win_rate", 0.0)
                 sobol_results.append(entry)
 
             _save_checkpoint(sobol_results, checkpoint_sobol_results, fmt="csv")

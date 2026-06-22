@@ -127,10 +127,13 @@ def _evaluate_single(
         summary = compute_summary(result)
 
         # ── 适应度评分 ──
-        fitness = score_trial({"result": result, "summary": summary}, "composite")
+        trial = {"result": result, "summary": summary}
+        fitness = score_trial(trial, "composite")
 
         return {
             "params": params,
+            "result": result,
+            "summary": summary,
             "fitness": fitness,
             "sharpe": summary.get("sharpe_ratio", 0.0),
             "return_pct": summary.get("total_return_pct", 0.0),

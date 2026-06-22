@@ -137,12 +137,88 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Walk-Forward每个训练窗口采样优化的参数组合数 (默认: 80)",
     )
     parser.add_argument(
+        "--wf-mode",
+        choices=["auto", "always", "skip"],
+        default="auto",
+        help=(
+            "Walk-Forward运行模式: auto=OOS门控通过才运行, "
+            "always=只要有验证集就运行, skip=跳过 (默认: auto)"
+        ),
+    )
+    parser.add_argument(
         "--skip-walk-forward",
         action="store_true",
-        help="验证阶段跳过Walk-Forward分析，仅输出OOS推荐表",
+        help="兼容旧参数: 等同于 --wf-mode skip",
+    )
+    parser.add_argument(
+        "--wf-min-oos-sharpe",
+        type=float,
+        default=0.0,
+        help="自动WFA门控: 最低OOS Sharpe (默认: 0.0)",
+    )
+    parser.add_argument(
+        "--wf-min-oos-return",
+        type=float,
+        default=0.0,
+        help="自动WFA门控: 最低OOS收益率%% (默认: 0.0)",
+    )
+    parser.add_argument(
+        "--wf-min-oos-pf",
+        type=float,
+        default=1.05,
+        help="自动WFA门控: 最低OOS Profit Factor (默认: 1.05)",
+    )
+    parser.add_argument(
+        "--wf-max-oos-dd",
+        type=float,
+        default=35.0,
+        help="自动WFA门控: 最高OOS最大回撤%% (默认: 35.0)",
+    )
+    parser.add_argument(
+        "--wf-min-oos-trades",
+        type=int,
+        default=100,
+        help="自动WFA门控: 最低OOS交易笔数 (默认: 100)",
     )
 
     return parser.parse_args(argv)
+
+
+def _check_oos_gate(best_live: dict, args: argparse.Namespace) -> tuple[bool, list[str]]:
+    """检查最佳OOS候选是否达到自动WFA门槛。"""
+    checks = [
+        (
+            best_live.get("oos_sharpe", 0.0) >= args.wf_min_oos_sharpe,
+            f"OOS Sharpe {best_live.get('oos_sharpe', 0.0):.4f} >= "
+            f"{args.wf_min_oos_sharpe:.4f}",
+        ),
+        (
+            best_live.get("oos_return", 0.0) > args.wf_min_oos_return,
+            f"OOS收益 {best_live.get('oos_return', 0.0):.2f}% > "
+            f"{args.wf_min_oos_return:.2f}%",
+        ),
+        (
+            best_live.get("oos_pf", 0.0) >= args.wf_min_oos_pf,
+            f"OOS PF {best_live.get('oos_pf', 0.0):.4f} >= "
+            f"{args.wf_min_oos_pf:.4f}",
+        ),
+        (
+            best_live.get("oos_dd", 0.0) <= args.wf_max_oos_dd,
+            f"OOS回撤 {best_live.get('oos_dd', 0.0):.2f}% <= "
+            f"{args.wf_max_oos_dd:.2f}%",
+        ),
+        (
+            best_live.get("oos_trades", 0) >= args.wf_min_oos_trades,
+            f"OOS交易 {best_live.get('oos_trades', 0)} >= "
+            f"{args.wf_min_oos_trades}",
+        ),
+    ]
+
+    reasons = [
+        ("通过: " if passed else "未通过: ") + text
+        for passed, text in checks
+    ]
+    return all(passed for passed, _ in checks), reasons
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +229,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """运行完整的参数优化流程。成功返回0，出错返回1。"""
     args = parse_args(argv)
+    if args.skip_walk_forward:
+        args.wf_mode = "skip"
 
     # ── 0. 防休眠（macOS） ──────────────────────────────────────────────
     _caffeinate: subprocess.Popen | None = None
@@ -340,12 +418,13 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"[验证] 验证集 {validate_n} 行", file=sys.stderr)
                 from src.optimizer import evaluate_trial
-                top_n = min(10, len(all_results))
+                ranked_candidates = rank_results(all_results, top_n=20)
+                top_n = min(10, len(ranked_candidates))
 
                 # ── 评估Top N参数在OOS上的表现 ──────────
                 oos_evaluations: list[dict] = []
                 for i in range(top_n):
-                    cand = all_results[i]
+                    cand = ranked_candidates[i]
                     cand_params = cand["params"]
                     val_result = evaluate_trial(cand_params, config, validate_data)
                     if "error" not in val_result:
@@ -373,6 +452,8 @@ def main(argv: list[str] | None = None) -> int:
                 # ── 按OOS Sharpe排序 ───────────────────
                 valid_evals = [e for e in oos_evaluations if "error" not in e]
                 valid_evals.sort(key=lambda e: e["oos_sharpe"], reverse=True)
+                wf_should_run = args.wf_mode == "always"
+                wf_gate_reasons: list[str] = []
 
                 # ── 实盘推荐表 ──────────────────────────
                 report_lines: list[str] = []
@@ -409,6 +490,26 @@ def main(argv: list[str] | None = None) -> int:
                     report_lines.append(f"  推荐实盘参数: #{best_live['rank']}")
                     report_lines.append(f"  OOS Sharpe={best_live['oos_sharpe']:.4f}  收益率={best_live['oos_return']:.2f}%  回撤={best_live['oos_dd']:.2f}%  交易={best_live['oos_trades']}")
                     report_lines.append(f"  WFE={wfe:.2f}  {wfe_note}")
+                    wf_gate_passed, wf_gate_reasons = _check_oos_gate(
+                        best_live, args,
+                    )
+                    if args.wf_mode == "auto":
+                        wf_should_run = wf_gate_passed
+
+                    report_lines.append("")
+                    report_lines.append(f"  Walk-Forward模式: {args.wf_mode}")
+                    report_lines.append("  自动WFA门控:")
+                    for reason in wf_gate_reasons:
+                        report_lines.append(f"    - {reason}")
+                    if args.wf_mode == "auto":
+                        report_lines.append(
+                            "  WFA决策: "
+                            + ("运行" if wf_should_run else "跳过")
+                        )
+                    elif args.wf_mode == "always":
+                        report_lines.append("  WFA决策: 强制运行")
+                    else:
+                        report_lines.append("  WFA决策: 手动跳过")
 
                 report_lines.append(h)
 
@@ -453,8 +554,12 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"  #{e['rank']}: {e['error']}", file=sys.stderr)
 
                 # ── Walk-Forward 分析 ──────────────────────────
-                if args.skip_walk_forward:
-                    print("[验证] 已跳过 Walk-Forward 分析 (--skip-walk-forward)", file=sys.stderr)
+                if args.wf_mode == "skip":
+                    print("[验证] 已跳过 Walk-Forward 分析 (--wf-mode skip)", file=sys.stderr)
+                elif not valid_evals:
+                    print("[验证] 无有效OOS候选，跳过 Walk-Forward 分析", file=sys.stderr)
+                elif not wf_should_run:
+                    print("[验证] OOS门控未通过，自动跳过 Walk-Forward 分析", file=sys.stderr)
                 else:
                     try:
                         from src.walk_forward import (

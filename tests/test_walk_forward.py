@@ -218,22 +218,52 @@ class TestCLIValidateIntegration:
     """验证 --validate-start / --validate-end CLI 参数解析。"""
 
     def test_validate_flags_parsed(self) -> None:
-        """--validate-start 和 --validate-end 参数应可被 argparse 解析。"""
-        import argparse
+        """--validate-start 和 --validate-end 参数应可被真实CLI解析。"""
+        from src.optimize_cli import parse_args
 
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--validate-start", type=str, default=None)
-        parser.add_argument("--validate-end", type=str, default=None)
-
-        args = parser.parse_args(
-            ["--validate-start", "2023-01-01", "--validate-end", "2024-12-31"]
+        args = parse_args(
+            [
+                "--data", "data/XAUUSD_H1_data.csv",
+                "--validate-start", "2023-01-01",
+                "--validate-end", "2024-12-31",
+            ]
         )
         assert args.validate_start == "2023-01-01"
         assert args.validate_end == "2024-12-31"
 
-        args_default = parser.parse_args([])
+        args_default = parse_args(["--data", "data/XAUUSD_H1_data.csv"])
         assert args_default.validate_start is None
         assert args_default.validate_end is None
+
+    def test_walk_forward_gate_flags_parsed(self) -> None:
+        """自动WFA门控参数应可被真实CLI解析。"""
+        from src.optimize_cli import parse_args
+
+        args = parse_args([
+            "--data", "data/XAUUSD_H1_data.csv",
+            "--wf-mode", "auto",
+            "--wf-min-oos-sharpe", "0.5",
+            "--wf-min-oos-return", "3.0",
+            "--wf-min-oos-pf", "1.2",
+            "--wf-max-oos-dd", "20",
+            "--wf-min-oos-trades", "300",
+        ])
+        assert args.wf_mode == "auto"
+        assert args.wf_min_oos_sharpe == 0.5
+        assert args.wf_min_oos_return == 3.0
+        assert args.wf_min_oos_pf == 1.2
+        assert args.wf_max_oos_dd == 20
+        assert args.wf_min_oos_trades == 300
+
+    def test_skip_walk_forward_backcompat(self) -> None:
+        """旧 --skip-walk-forward 参数应保持可用。"""
+        from src.optimize_cli import parse_args
+
+        args = parse_args([
+            "--data", "data/XAUUSD_H1_data.csv",
+            "--skip-walk-forward",
+        ])
+        assert args.skip_walk_forward is True
 
 
 # ---------------------------------------------------------------------------

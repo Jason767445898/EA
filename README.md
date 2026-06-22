@@ -2,6 +2,8 @@
 
 XAUUSD（黄金/美元）H1 时间框架的量化交易策略回测系统。纯 Python 实现，零框架依赖，逐 K 线仿真回测。
 
+完整文档索引见 [`docs/README.md`](docs/README.md)。
+
 ---
 
 ## 项目概述
@@ -241,10 +243,18 @@ Tier 1 网格搜索（78,390 组合）及 Optuna 贝叶斯优化的样本内表�
 ### 快速使用
 
 ```bash
-# Optuna 贝叶斯优化（推荐，约 10-15 分钟）
-PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
-  --start 2010-01-01 --end 2022-12-31 \
-  --algo optuna --trials 500 --jobs 4
+# 推荐：Optuna + OOS目标 + 自动 Walk-Forward 门控
+PYTHONPATH=. python src/optimize_cli.py \
+  --data data/XAUUSD_H1_data.csv \
+  --start 2010-01-01 --end 2020-12-31 \
+  --validate-start 2021-01-01 --validate-end 2023-12-31 \
+  --algo optuna --trials 500 --jobs 4 \
+  --fitness oos_composite \
+  --no-resume \
+  --study-name gold_ea_auto_wf_v1 \
+  --wf-mode auto \
+  --wf-window-trials 120 \
+  --output output_optimize_auto_wf_v1/
 
 # 网格搜索 + Optuna 两阶段优化
 PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
@@ -256,7 +266,7 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
 | `--algo` | `both` | 搜索算法：`grid`（网格搜索）/ `optuna`（贝叶斯优化）/ `both`（两阶段） |
-| `--fitness` | `composite` | 适应度函数：`calmar` / `sharpe` / `composite`（Calmar+Sharpe） |
+| `--fitness` | `composite` | 适应度函数：`calmar` / `sharpe` / `composite` / `oos_sharpe` / `oos_composite` |
 | `--trials` | 500 | Optuna 试验次数（仅 `optuna`/`both` 有效） |
 | `--jobs` | 4 | 并行 worker 进程数 |
 | `--start` | 2010-01-01 | 优化起始日期 |
@@ -267,6 +277,12 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 | `--study-name` | `gold_ea_optimize` | Optuna 研究名称（用于断点续跑） |
 | `--no-resume` | 否 | 不恢复之前的 Optuna 研究 |
 | `--wf-window-trials` | 80 | Walk-Forward 每个训练窗口采样优化的参数组合数 |
+| `--wf-mode` | `auto` | `auto`=OOS门控通过才跑 WFA；`always`=强制跑；`skip`=跳过 |
+| `--wf-min-oos-sharpe` | 0.0 | 自动 WFA 门控：最低 OOS Sharpe |
+| `--wf-min-oos-return` | 0.0 | 自动 WFA 门控：最低 OOS 收益率% |
+| `--wf-min-oos-pf` | 1.05 | 自动 WFA 门控：最低 OOS Profit Factor |
+| `--wf-max-oos-dd` | 35.0 | 自动 WFA 门控：最高 OOS 最大回撤% |
+| `--wf-min-oos-trades` | 100 | 自动 WFA 门控：最低 OOS 交易笔数 |
 
 ### 输出文件
 
@@ -285,6 +301,8 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 - **13 维参数空间**：3 个层级（高/中/低影响力），参数精度控制在 ≤2 位小数，防过拟合
 - **两阶段搜索**：Tier 1 粗粒度网格搜索（79,800 组合，约 4 小时）→ Optuna TPE 贝叶斯精炼
 - **复合适应度**：Calmar 比率 + Sharpe 比率，含交易数/盈亏比/回撤惩罚门控
+- **OOS 目标优化**：`oos_sharpe` / `oos_composite` 可将样本外表现作为优化目标
+- **自动 WFA 门控**：OOS 通过收益、Sharpe、PF、回撤和交易数门槛后才继续跑 Walk-Forward
 - **断点续跑**：网格搜索 CSV checkpoint + Optuna SQLite 持久化，中断后自动恢复
 - **实时进度**：网格搜索每 100 组合显示进度 + ETA，Optuna 每 10 试验显示进度
 - **防休眠**：macOS 自动启用 `caffeinate -di`，运行期间电脑不息屏不睡眠
@@ -307,7 +325,7 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 
 早期无成本结果仅供参考：默认配置 WFE ≈ 0.35，Optuna 最优 WFE ≈ 0.11。当前版本加入实盘成本与逐窗口重新优化后，应以新生成的 `validate_report_YYYYMMDD_HHMM.txt` 为准。
 
-截至 2026-06-22 的最近一次完整运行中，最佳单次 OOS 组合为 OOS Sharpe 0.3141、OOS 收益 7.97%、OOS 回撤 20.07%，但 Walk-Forward 汇总 WFE=0.0000、OOS Sharpe=-0.0713±1.1158、DSR p=0.9998，不建议进入实盘参数阶段。后续优化应使用独立 `--output` 目录保存每轮结果，并优先尝试 `--fitness oos_composite`，避免只按样本内收益筛选。
+截至 2026-06-22 的最近一次完整运行中，单次 OOS 最佳组合很漂亮（OOS Sharpe 3.1297、OOS 收益 129.70%、OOS 回撤 10.37%），但 Walk-Forward 汇总 OOS Sharpe=-1.3588±1.0920、DSR p=1.0000，不建议进入实盘参数阶段。后续优化应使用独立 `--output` 目录保存每轮结果，并优先使用 `--fitness oos_composite --wf-mode auto` 的一步式流程，避免两条命令各自重新采样导致 OOS 结果不一致。
 
 ### 验证集分离
 
@@ -315,11 +333,12 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
   --start 2010-01-01 --end 2020-12-31 \
   --validate-start 2021-01-01 --validate-end 2023-12-31 \
-  --algo optuna --trials 500 --jobs 4
+  --algo optuna --trials 500 --jobs 4 \
+  --fitness oos_composite \
+  --wf-mode auto
 ```
 
-优化完成后自动输出样本内 vs 样本外对比表，并运行完整 Walk-Forward 分析，
-结果保存至 `output_optimize/validate_report_YYYYMMDD_HHMM.txt`。
+优化完成后自动输出样本内 vs 样本外对比表；OOS 门控通过才运行 Walk-Forward，结果保存至 `output_optimize/validate_report_YYYYMMDD_HHMM.txt`。
 
 ---
 
@@ -332,6 +351,7 @@ EA/
 ├── data/
 │   └── XAUUSD_H1_data.csv      # 2004–2026 历史数据（125,206 行）
 ├── docs/
+│   ├── README.md                # 文档目录索引
 │   ├── strategy/
 │   │   └── 非对称双驱黄金EA.md  # 策略设计文档
 │   ├── optimization/

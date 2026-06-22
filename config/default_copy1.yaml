@@ -1,0 +1,54 @@
+# 非对称双驱黄金EA — Default Configuration
+# All parameters are configurable; these are sensible defaults for XAUUSD H1
+
+# Indicator Parameters
+atr:
+  short_period: 18 # Short ATR period — used for initial stop-loss and long trailing stop  14
+  long_period: 85 # Long ATR period — used for take-profit calculation                    50
+  sl_multiplier: 3 # Short ATR × this = stop-loss distance (e.g., 1.5x ATR)              1.5
+  tp_multiplier: 2.0 # Long ATR × this = take-profit distance                                3.0
+  long_trail_multiplier: 1.3 # Short ATR × this = long position trailing stop distance            2.0
+
+psar:
+  step: 0.02 # Acceleration factor step                                0.02
+  maximum: 0.4 # Maximum acceleration factor                             0.2
+
+macd:
+  fast: 5 # Fast EMA period                                        12
+  slow: 38 # Slow EMA period                                        26
+  signal: 15 # Signal line period                                     9
+
+# Risk Management Parameters
+risk:
+  short_fixed_trail_points: 439 # Fixed trailing stop distance for short positions (in points, 1 point = $0.01 for XAUUSD)  200
+  buy_stop_offset_points: 59 # Buy Stop pending order offset above signal bar's high (in points)  20
+  long_entry_price_mode: signal_high # Long Buy Stop base: signal_high or sar
+  fixed_lot_size: 0.1 # Fixed position size in lots                          0.1
+  position_sizing: risk_pct # fixed or risk_pct
+  risk_per_trade_pct: 1 # Percent of current equity risked per trade when position_sizing=risk_pct
+  min_lot_size: 0.01 # Minimum lot size
+  max_lot_size: 10.0 # Maximum lot size
+  lot_step: 0.01 # Lot size rounding step
+  allow_hedging: false # Whether to allow simultaneous long+short positions  false
+  allow_pyramiding: false # Whether to allow adding to existing positions  false
+  pending_order_expiry_bars: 20 # Cancel unfilled Buy Stop orders after this many bars  5
+
+# Execution cost model
+execution:
+  entry_commission: 3.5 # Commission per 1.0 lot charged when opening a trade, account currency
+  exit_commission: 3.5 # Commission per 1.0 lot charged when closing a trade, account currency
+  spread_points: 10 # Typical XAUUSD spread in points, 1 point = $0.01
+  slippage_points: 2 # Conservative slippage assumption in points
+  long_swap_per_lot_per_day: -30.0 # Overnight swap per 1.0 lot per 24h for long positions
+  short_swap_per_lot_per_day: -10.0 # Overnight swap per 1.0 lot per 24h for short positions
+
+# Important financial news filter.
+# Weekday follows Python convention: Monday=0 ... Friday=4 ... Sunday=6.
+# Times use the broker/data timestamp timezone.
+news_filter:
+  enabled: true
+  avoid_windows:
+    - name: "美国重要数据默认窗口"
+      weekday: 4
+      start: "20:00"
+      end: "22:00"

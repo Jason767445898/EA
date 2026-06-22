@@ -25,11 +25,24 @@ from src.strategy import Signal
 def _make_cfg(**overrides) -> dict:
     """返回DEFAULT_CONFIG的深拷贝，可带可选覆盖参数。"""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
+    has_news_override = "news_filter" in overrides
+    has_execution_override = "execution" in overrides
     for k, v in overrides.items():
         if isinstance(v, dict) and isinstance(cfg.get(k), dict):
             cfg[k].update(v)
         else:
             cfg[k] = v
+    if not has_news_override:
+        cfg["news_filter"]["enabled"] = False
+    if not has_execution_override:
+        cfg["execution"].update({
+            "entry_commission": 0.0,
+            "exit_commission": 0.0,
+            "spread_points": 0,
+            "slippage_points": 0,
+            "long_swap_per_lot_per_day": 0.0,
+            "short_swap_per_lot_per_day": 0.0,
+        })
     return cfg
 
 
@@ -225,23 +238,23 @@ class TestShortTradeLifecycle:
 
         data = _make_data(n, high=high, low=low, close=close)
 
-        # 第2根K线的空头信号：以close[2]=99.0入场，止损=101.0，止盈=93.0
+        # 第2根K线的空头信号：下一根K线开盘入场。
         sig = _sig_short(idx=2, entry=close[2], sl=101.0, tp=93.0)
         result = run_backtest(data, [sig], cfg)
 
         assert len(result.trades) == 1
         t = result.trades[0]
         assert t.direction == "short"
-        assert t.entry_price == pytest.approx(close[2])
-        assert t.entry_bar == 2
+        assert t.entry_price == pytest.approx(data["open"][3])
+        assert t.entry_bar == 3
         # 第4根K线：追踪止损从101收紧到100（最高价=97→止损=99→min(99,101)=99；等等慢点）
         # 第3根K线：最高价=99→止损=99+2=101→min(101,101)=101。第4根K线：最高价=98→止损=98+2=100→min(100,101)=100。
         # 第6根K线：最高价=100 >= 100 → 止损在100触发。exit_bar=6
         assert t.exit_bar == 6
         assert t.exit_price == pytest.approx(100.0)
         assert t.exit_reason == "stop_loss"
-        # 盈亏：(99.0 - 100.0) * 0.1 * 100 = -10.0
-        assert t.pnl == pytest.approx(-10.0)
+        # 盈亏：(98.0 - 100.0) * 0.1 * 100 = -20.0
+        assert t.pnl == pytest.approx(-20.0)
 
     def test_short_market_entry_then_tp(self) -> None:
         cfg = _make_cfg(risk={"fixed_lot_size": 0.1})
@@ -993,3 +1006,63 @@ class TestConfigDriven:
         # Both should have 0 trades (BST never fills)
         assert len(r_short.trades) == 0
         assert len(r_long.trades) == 0
+
+
+class TestExecutionCostsAndNewsFilter:
+    """执行成本与重要数据过滤。"""
+
+    def test_execution_costs_are_applied_to_trade_pnl(self) -> None:
+        cfg = _make_cfg(
+            risk={"fixed_lot_size": 0.1},
+            execution={
+                "entry_commission": 3.5,
+                "exit_commission": 3.5,
+                "spread_points": 10,
+                "slippage_points": 2,
+                "long_swap_per_lot_per_day": -30.0,
+                "short_swap_per_lot_per_day": -10.0,
+            },
+        )
+
+        n = 30
+        high = np.full(n, 110.0, dtype=np.float64)
+        low = np.full(n, 90.0, dtype=np.float64)
+        close = np.full(n, 100.0, dtype=np.float64)
+        data = _make_data(n, high=high, low=low, close=close)
+
+        sig = _sig_long(idx=1, entry=100.0, sl=50.0, tp=200.0)
+        result = run_backtest(data, [sig], cfg)
+
+        assert len(result.trades) == 1
+        t = result.trades[0]
+        # 下一根开始挂单，第2根成交，数据末尾平仓；持仓27小时。
+        assert t.entry_bar == 2
+        assert t.entry_price == pytest.approx(100.07)
+        assert t.exit_price == pytest.approx(99.93)
+        price_pnl = (99.93 - 100.07) * 0.1 * 100.0
+        swap = -30.0 * 0.1 * (27.0 / 24.0)
+        expected = price_pnl + swap - 3.5
+        assert t.pnl == pytest.approx(round(expected, 2))
+        assert result.final_balance == pytest.approx(9988.22)
+
+    def test_news_window_skips_new_entries(self) -> None:
+        cfg = _make_cfg(
+            news_filter={
+                "enabled": True,
+                "avoid_windows": [
+                    {"name": "test", "weekday": 2, "start": "01:00", "end": "03:00"},
+                ],
+            },
+        )
+
+        n = 8
+        high = np.full(n, 110.0, dtype=np.float64)
+        low = np.full(n, 90.0, dtype=np.float64)
+        close = np.full(n, 100.0, dtype=np.float64)
+        data = _make_data(n, high=high, low=low, close=close)
+
+        # 2020-01-01 是周三，idx=0 的下一根K线为 01:00，落入避开窗口。
+        sig = _sig_short(idx=0, entry=100.0, sl=120.0, tp=80.0)
+        result = run_backtest(data, [sig], cfg)
+
+        assert len(result.trades) == 0

@@ -43,6 +43,25 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "allow_pyramiding": False,
         "pending_order_expiry_bars": 5,
     },
+    "execution": {
+        "entry_commission": 3.5,
+        "exit_commission": 3.5,
+        "spread_points": 10,
+        "slippage_points": 2,
+        "long_swap_per_lot_per_day": -30.0,
+        "short_swap_per_lot_per_day": -10.0,
+    },
+    "news_filter": {
+        "enabled": True,
+        "avoid_windows": [
+            {
+                "name": "美国重要数据默认窗口",
+                "weekday": 4,
+                "start": "20:00",
+                "end": "22:00",
+            },
+        ],
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -144,6 +163,46 @@ def _validate_config(config: dict) -> None:
     _must_be_bool(risk.get("allow_hedging", False), "risk.allow_hedging")
     _must_be_bool(risk.get("allow_pyramiding", False), "risk.allow_pyramiding")
 
+    # ------------------------------------------------------------------
+    # 执行成本验证
+    # ------------------------------------------------------------------
+    execution = config.get("execution", {})
+    for key in (
+        "entry_commission",
+        "exit_commission",
+        "spread_points",
+        "slippage_points",
+    ):
+        if not isinstance(execution.get(key, 0), (int, float)):
+            _fail(f"execution.{key}", f"必须是数字，实际为 {type(execution.get(key)).__name__}")
+        if execution.get(key, 0) < 0:
+            _fail(f"execution.{key}", f"必须 >= 0，实际为 {execution[key]}")
+
+    for key in ("long_swap_per_lot_per_day", "short_swap_per_lot_per_day"):
+        if not isinstance(execution.get(key, 0), (int, float)):
+            _fail(f"execution.{key}", f"必须是数字，实际为 {type(execution.get(key)).__name__}")
+
+    # ------------------------------------------------------------------
+    # 重要数据过滤验证
+    # ------------------------------------------------------------------
+    news_filter = config.get("news_filter", {})
+    _must_be_bool(news_filter.get("enabled", False), "news_filter.enabled")
+    windows = news_filter.get("avoid_windows", [])
+    if not isinstance(windows, list):
+        _fail("news_filter.avoid_windows", "必须是列表")
+    for idx, window in enumerate(windows):
+        if not isinstance(window, dict):
+            _fail(f"news_filter.avoid_windows[{idx}]", "必须是字典")
+        weekday = window.get("weekday")
+        if weekday is not None:
+            _must_be_int(weekday, f"news_filter.avoid_windows[{idx}].weekday")
+            if weekday < 0 or weekday > 6:
+                _fail(f"news_filter.avoid_windows[{idx}].weekday", "必须在 0..6 之间")
+        for key in ("start", "end"):
+            val = window.get(key)
+            if not isinstance(val, str) or not _is_hhmm(val):
+                _fail(f"news_filter.avoid_windows[{idx}].{key}", "必须是 HH:MM 格式")
+
 
 # ---------------------------------------------------------------------------
 # 内部辅助函数
@@ -162,3 +221,14 @@ def _deep_merge(base: dict, override: dict) -> dict:
         else:
             base[key] = override[key]
     return base
+
+
+def _is_hhmm(value: str) -> bool:
+    """验证 HH:MM 时间字符串。"""
+    try:
+        hour_s, minute_s = value.split(":", 1)
+        hour = int(hour_s)
+        minute = int(minute_s)
+    except (ValueError, AttributeError):
+        return False
+    return 0 <= hour <= 23 and 0 <= minute <= 59

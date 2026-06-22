@@ -29,11 +29,24 @@ def _make_cfg(**overrides) -> dict:
     """返回DEFAULT_CONFIG的浅拷贝，可带可选覆盖参数。"""
     import copy
     cfg = copy.deepcopy(DEFAULT_CONFIG)
+    has_news_override = "news_filter" in overrides
+    has_execution_override = "execution" in overrides
     for k, v in overrides.items():
         if isinstance(v, dict) and isinstance(cfg.get(k), dict):
             cfg[k].update(v)
         else:
             cfg[k] = v
+    if not has_news_override:
+        cfg["news_filter"]["enabled"] = False
+    if not has_execution_override:
+        cfg["execution"].update({
+            "entry_commission": 0.0,
+            "exit_commission": 0.0,
+            "spread_points": 0,
+            "slippage_points": 0,
+            "long_swap_per_lot_per_day": 0.0,
+            "short_swap_per_lot_per_day": 0.0,
+        })
     return cfg
 
 
@@ -127,9 +140,9 @@ class TestLongSignalPsarCrossAboveHigh:
         assert s.type == "long"
         assert s.bar_index == 4
         assert s.entry_type == "buy_stop"
-        # BST价格 = high[4] + buy_stop_offset_points × 0.01
+        # BST价格 = psar[4] + buy_stop_offset_points × 0.01
         offset_dollar = cfg["risk"]["buy_stop_offset_points"] * 0.01
-        assert s.entry_price == pytest.approx(high[4] + offset_dollar)
+        assert s.entry_price == pytest.approx(psar[4] + offset_dollar)
 
     def test_long_no_signal_psar_below_high(self) -> None:
         """PSAR保持在前高下方→不产生多头信号。"""
@@ -189,7 +202,7 @@ class TestLongSignalPsarCrossAboveHigh:
         assert long_signals[0].bar_index == 3
 
     def test_long_buy_stop_price_correct(self) -> None:
-        """Buy Stop价格 = 信号K线最高价 + buy_stop_offset_points × 0.01。"""
+        """Buy Stop价格 = 信号K线SAR点位 + buy_stop_offset_points × 0.01。"""
         cfg = _make_cfg(risk={"buy_stop_offset_points": 35})
 
         n = 6
@@ -210,7 +223,7 @@ class TestLongSignalPsarCrossAboveHigh:
         long_signals = [s for s in signals if s.type == "long"]
         assert len(long_signals) == 1
 
-        expected_entry = 104.0 + 35 * 0.01  # high[4] + offset
+        expected_entry = psar[4] + 35 * 0.01
         assert long_signals[0].entry_price == pytest.approx(expected_entry)
 
 
@@ -307,7 +320,7 @@ class TestShortSignalMacdHistogramCrossBelowZero:
         short_signals = [s for s in signals if s.type == "short"]
         assert len(short_signals) == 1
         assert short_signals[0].entry_type == "market"
-        # 市价单入场价格 = close[信号K线]（作为下一根K线开盘价的代理）
+        # 信号层仅记录信号K线close；回测层负责下一根开盘执行。
         assert short_signals[0].entry_price == pytest.approx(close[3])
 
 
@@ -340,8 +353,8 @@ class TestStopLossTakeProfit:
         assert len(long_signals) == 1, f"Expected 1 long, got {len(long_signals)}"
 
         s = long_signals[0]
-        # 入场价 = high[信号K线] + 偏移量
-        expected_entry = high[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
+        # 入场价 = psar[信号K线] + 偏移量
+        expected_entry = psar[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
         # 止损 = 入场价 - atr_short[信号K线] * sl_multiplier
         expected_sl = expected_entry - atr_short[s.bar_index] * 2.0
         assert s.sl_price == pytest.approx(expected_sl)
@@ -394,7 +407,7 @@ class TestStopLossTakeProfit:
 
         s = long_signals[0]
         assert s.bar_index == 5
-        expected_entry = high[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
+        expected_entry = psar[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
         expected_tp = expected_entry + atr_long[s.bar_index] * 4.0
         assert s.tp_price == pytest.approx(expected_tp)
 
@@ -622,7 +635,7 @@ class TestPointToDollarConversion:
         s = long_signals[0]
         assert s.bar_index == 6, f"Expected signal at bar 6, got {s.bar_index}"
         # 50点 × 0.01美元 = 0.50美元偏移量
-        assert s.entry_price == pytest.approx(high[s.bar_index] + 0.50)
+        assert s.entry_price == pytest.approx(psar[s.bar_index] + 0.50)
 
     def test_short_trailing_points_to_dollars(self) -> None:
         """固定追踪点数转换为美元：200点→2.00美元。"""

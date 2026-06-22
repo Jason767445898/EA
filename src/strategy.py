@@ -70,7 +70,7 @@ def generate_signals(
 
             psar[i] > high[i-1]  AND  psar[i-1] <= high[i-2]
 
-        买入止损价格 = ``high[i] + buy_stop_offset_points × 0.01``。
+        买入止损价格 = ``psar[i] + buy_stop_offset_points × 0.01``。
 
     空头入场（市价）:
         当 **MACD柱状线下穿零轴** 时触发::
@@ -113,7 +113,7 @@ def generate_signals(
 
         # ── 多头：PSAR上穿前一根K线高点 ───────────────
         if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
-            entry_price = high[i] + offset_dollar
+            entry_price = psar[i] + offset_dollar
             sl_price = entry_price - atr_short[i] * sl_mult
             tp_price = entry_price + atr_long[i] * tp_mult
 

@@ -15,9 +15,10 @@ XAUUSD（黄金/美元）H1 时间框架的量化交易策略回测系统。纯 
 
 ### 核心特性
 
-- **非对称入场**: 做多基于 Parabolic SAR 上穿突破（Buy Stop 挂单），做空基于 MACD 下穿零轴（市价执行）
+- **非对称入场**: 做多基于 Parabolic SAR 上穿突破（在 SAR 点位挂 Buy Stop），做空基于 MACD histogram 下穿零轴（下一根K线开盘市价执行）
 - **双周期 ATR 风控**: 短周期 ATR（14）用于初始止损和多单移动止损，长周期 ATR（50）用于止盈
 - **非对称移动止损**: 做多使用 ATR 动态移动止损，做空使用固定点数移动止损
+- **实盘成本建模**: 回测计入建仓/平仓手续费、点差、滑点、隔夜利息，并支持重要金融数据发布时间过滤
 - **纯 Python 实现**: 仅依赖 NumPy、Pandas，无回测框架绑定
 - **无未来函数**: 严格逐 K 线仿真，信号生成与回测分离
 - **全参数可配置**: 策略中所有未明确定义的参数均以 YAML 配置对外暴露
@@ -100,7 +101,7 @@ PYTHONPATH=. python src/main.py \
 | 维度 | 做多（Long） | 做空（Short） |
 |------|-------------|-------------|
 | **触发信号** | Parabolic SAR 上破前一根 K 线最高价 | MACD 柱状图下穿零轴 |
-| **入场方式** | Buy Stop 挂单（避免追高滑点） | 市价执行 |
+| **入场方式** | 在 SAR 点位挂 Buy Stop，下一根K线起有效 | 下一根K线开盘市价执行 |
 | **初始止损** | ATR(14) × 1.5 | ATR(14) × 1.5 |
 | **止盈** | ATR(50) × 3.0 | ATR(50) × 3.0 |
 | **移动止损** | ATR(14) × 2.0（动态，随波动率调整） | 固定 200 点（保守设计） |
@@ -109,7 +110,7 @@ PYTHONPATH=. python src/main.py \
 
 1. 计算 Parabolic SAR 指标（步长 0.02，最大值 0.2）
 2. 当 SAR 值从下方穿越前一根 K 线的最高价时，产生做多信号
-3. 在前一根 K 线最高价上方偏移 20 点处挂 Buy Stop 单
+3. 在当前 SAR 点位上方偏移 20 点处挂 Buy Stop 单
 4. 若挂单在 `pending_order_expiry_bars`（5 根）内未被触发，自动撤销
 5. 初始止损 = 入场价 − ATR(14) × 1.5
 6. 止盈 = 入场价 + ATR(50) × 3.0
@@ -119,7 +120,7 @@ PYTHONPATH=. python src/main.py \
 
 1. 计算 MACD 指标（12, 26, 9）
 2. 当 MACD 柱状图从上方下穿零轴时，产生做空信号
-3. 以市价立即执行空单
+3. 信号确认后，以下一根 K 线开盘价市价执行空单
 4. 初始止损 = 入场价 + ATR(14) × 1.5
 5. 止盈 = 入场价 − ATR(50) × 3.0
 6. 移动止损 = 当前最低价 + 固定 200 点（不随波动率变化）
@@ -168,17 +169,34 @@ PYTHONPATH=. python src/main.py \
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
 | `risk.short_fixed_trail_points` | 200 | 空单固定移动止损距离（点数，XAUUSD 1 点 = $0.01） |
-| `risk.buy_stop_offset_points` | 20 | Buy Stop 挂单在信号 K 线最高价上方的偏移点数 |
+| `risk.buy_stop_offset_points` | 20 | Buy Stop 挂单在 SAR 点位上方的偏移点数 |
 | `risk.fixed_lot_size` | 0.1 | 固定交易手数 |
 | `risk.allow_hedging` | false | 是否允许同时持有多单和空单 |
 | `risk.allow_pyramiding` | false | 是否允许加仓（已有持仓时追加同向订单） |
 | `risk.pending_order_expiry_bars` | 5 | 未成交 Buy Stop 挂单的过期 K 线数 |
+
+### 执行成本参数
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| `execution.entry_commission` | 3.5 | 建仓手续费（账户货币） |
+| `execution.exit_commission` | 3.5 | 平仓手续费（账户货币） |
+| `execution.spread_points` | 10 | 典型点差，1 点 = $0.01 |
+| `execution.slippage_points` | 2 | 保守滑点假设，1 点 = $0.01 |
+| `execution.long_swap_per_lot_per_day` | -30.0 | 多单每 1.0 手每 24 小时隔夜利息 |
+| `execution.short_swap_per_lot_per_day` | -10.0 | 空单每 1.0 手每 24 小时隔夜利息 |
+
+### 重要数据过滤
+
+`news_filter.enabled=true` 时，新开仓会避开 `news_filter.avoid_windows` 中配置的时间段。`weekday` 使用 Python 约定：周一=0，周五=4。默认避开周五 20:00–22:00（按数据时间戳所在时区），用于覆盖常见美国重要数据窗口。已有持仓仍按策略管理，不会因为过滤窗口强制平仓。
 
 ---
 
 ## 回测结果
 
 ### 默认参数回测（2010–2025）
+
+> 注意：下表为早期无完整实盘成本模型时的参考结果。当前实现已加入手续费、点差、滑点、隔夜利息、下一根K线执行和新闻过滤，实际结果需要重新运行 `src/main.py` 或 `src/optimize_cli.py` 生成。
 
 使用默认配置在全部回测区间上的表现：
 
@@ -241,6 +259,7 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 | `--output` | `output_optimize/` | 输出目录 |
 | `--study-name` | `gold_ea_optimize` | Optuna 研究名称（用于断点续跑） |
 | `--no-resume` | 否 | 不恢复之前的 Optuna 研究 |
+| `--wf-window-trials` | 80 | Walk-Forward 每个训练窗口采样优化的参数组合数 |
 
 ### 输出文件
 
@@ -270,7 +289,7 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 
 ### Walk-Forward 分析
 
-将历史数据切分为滚动训练/测试窗口，量化策略的泛化能力：
+将历史数据切分为滚动训练/测试窗口。当前实现会在每个训练窗口内重新采样优化参数，再将该窗口最佳参数用于紧随其后的样本外测试窗口；这比固定默认参数的基准评估更接近真实“用过去优化、交易未来”的流程。
 
 | 指标 | 说明 | 优良阈值 |
 |------|------|----------|
@@ -278,7 +297,7 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 | **参数稳定性** | 1 − 跨窗口参数变异系数 | ≥ 0.8 |
 | **DSR** (Deflated Sharpe Ratio) | 多次试验选择偏差修正后的显著性 | p < 0.05 |
 
-实际运行结果：默认配置 WFE ≈ 0.35（可接受），Optuna 最优 WFE ≈ 0.11（过拟合信号），网格最优 WFE 待验证。
+早期无成本结果仅供参考：默认配置 WFE ≈ 0.35，Optuna 最优 WFE ≈ 0.11。当前版本加入实盘成本与逐窗口重新优化后，应以新生成的 `validate_report_YYYYMMDD_HHMM.txt` 为准。
 
 ### 验证集分离
 

@@ -427,7 +427,9 @@ def apply_params(base_config: dict, trial_params: dict[str, float]) -> dict:
             continue
 
         # ── 根据原配置中的值类型决定是否需要整数转换 ──
-        if isinstance(config[section][subkey], int):
+        if isinstance(config[section][subkey], bool):
+            config[section][subkey] = bool(value)
+        elif isinstance(config[section][subkey], int):
             config[section][subkey] = int(value)
         else:
             config[section][subkey] = float(value)

@@ -36,7 +36,12 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from src.data_loader import filter_dates
-from src.optimizer import evaluate_trial, ParamSpec
+from src.optimizer import (
+    ParamSpec,
+    evaluate_trial,
+    generate_grid_vectors,
+    score_trial,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +71,9 @@ class WalkForwardConfig:
     step_years: int = 1
     min_trades_per_window: int = 10
     fitness_fn: str = "composite"
+    window_trials: int = 80
+    optimize_tiers: tuple[int, ...] = (1,)
+    random_seed: int = 42
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +212,44 @@ def generate_windows(
 # ---------------------------------------------------------------------------
 
 
+def _optimize_window_params(
+    specs: list[ParamSpec],
+    base_config: dict,
+    train_data: dict[str, np.ndarray],
+    wf_config: WalkForwardConfig,
+    window_index: int,
+) -> dict | None:
+    """在单个训练窗口内重新优化参数并返回最佳评估。"""
+    tiers = list(wf_config.optimize_tiers)
+    vectors = generate_grid_vectors(specs, tier=tiers)
+    default_params = _base_config_to_flat_params(base_config)
+
+    candidates: list[dict[str, float]] = []
+    if vectors:
+        rng = np.random.default_rng(wf_config.random_seed + window_index)
+        sample_size = min(max(wf_config.window_trials, 1), len(vectors))
+        indices = rng.choice(len(vectors), size=sample_size, replace=False)
+        candidates.extend(vectors[int(i)] for i in indices)
+
+    candidates.append({
+        key: value
+        for key, value in default_params.items()
+        if any(key == spec.name for spec in specs)
+    })
+
+    best_eval: dict | None = None
+    best_fitness = -1e18
+    for params in candidates:
+        eval_result = evaluate_trial(params, base_config, train_data)
+        fitness = score_trial(eval_result, wf_config.fitness_fn)
+        if "error" not in eval_result and fitness > best_fitness:
+            best_fitness = fitness
+            eval_result["fitness"] = fitness
+            best_eval = eval_result
+
+    return best_eval
+
+
 def run_walk_forward(
     specs: list[ParamSpec],
     base_config: dict,
@@ -211,18 +257,12 @@ def run_walk_forward(
     wf_config: WalkForwardConfig,
     n_jobs: int = 4,
 ) -> WalkForwardResult:
-    """执行完整的步行前进分析 — 基准线模式。
-
-    当前使用**基准线评估**策略：所有窗口统一使用 ``base_config``
-    的默认参数，不执行逐窗口优化（Task 4 将添加此功能）。
+    """执行完整的步行前进分析。
 
     工作流程:
         1. 调用 :func:`generate_windows` 生成 (train, test) 窗口对。
-        2. 提取 ``base_config`` 中的默认参数作为扁平化字典。
-        3. 对每个窗口：
-           a. 在训练集上以默认参数执行回测 → IS 指标。
-           b. 在测试集上以**相同**默认参数执行回测 → OOS 指标。
-           c. 记录 IS/OOS 夏普比率、收益率、交易笔数等。
+        2. 每个训练窗口独立采样参数组合并选择IS适应度最高者。
+        3. 用该窗口最佳参数在后续测试窗口执行OOS验证。
         4. 聚合所有窗口结果，计算 WFE、OOS 夏普均值/标准差、
            IS 夏普均值。
 
@@ -244,20 +284,18 @@ def run_walk_forward(
     if not windows:
         return WalkForwardResult()
 
-    # ── 2. 提取默认参数 ───────────────────────────────────────
-    default_params = _base_config_to_flat_params(base_config)
-
-    # ── 3. 逐窗口评估 ─────────────────────────────────────────
+    # ── 2. 逐窗口优化 + OOS评估 ─────────────────────────────
     window_results: list[dict] = []
 
     for idx, (train_data, test_data) in enumerate(windows):
-        # ── IS 评估（训练集，默认参数） ────────────────────
-        train_eval = evaluate_trial(default_params, base_config, train_data)
-        if "error" in train_eval:
+        train_eval = _optimize_window_params(
+            specs, base_config, train_data, wf_config, idx,
+        )
+        if train_eval is None or "error" in train_eval:
             continue
 
-        # ── OOS 评估（测试集，相同默认参数） ───────────────
-        test_eval = evaluate_trial(default_params, base_config, test_data)
+        best_params = train_eval["params"]
+        test_eval = evaluate_trial(best_params, base_config, test_data)
         if "error" in test_eval:
             continue
 
@@ -290,7 +328,8 @@ def run_walk_forward(
             "is_return_pct": is_return_pct,
             "oos_return_pct": oos_return_pct,
             "n_trades": n_trades,
-            "best_params": default_params,
+            "best_fitness": train_eval.get("fitness", 0.0),
+            "best_params": best_params,
             "train_start": train_start_str,
             "train_end": train_end_str,
             "test_start": test_start_str,
@@ -311,7 +350,10 @@ def run_walk_forward(
     oos_sharpe_std = float(np.std(oos_sharpes, ddof=1)) if len(oos_sharpes) > 1 else 0.0
     is_sharpe_mean = float(np.mean(is_sharpes))
 
-    dsr, dsr_pval = compute_dsr(oos_sharpes, n_trials=len(window_results) * 100)
+    dsr, dsr_pval = compute_dsr(
+        oos_sharpes,
+        n_trials=max(2, len(window_results) * max(1, wf_config.window_trials)),
+    )
     stability, warn = compute_parameter_stability(window_results)
 
     return WalkForwardResult(

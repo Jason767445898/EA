@@ -26,3 +26,23 @@ risk:
   allow_hedging: false # Whether to allow simultaneous long+short positions  false
   allow_pyramiding: false # Whether to allow adding to existing positions  false
   pending_order_expiry_bars: 5 # Cancel unfilled Buy Stop orders after this many bars  5
+
+# Execution cost model
+execution:
+  entry_commission: 3.5 # Commission charged when opening a trade, account currency
+  exit_commission: 3.5 # Commission charged when closing a trade, account currency
+  spread_points: 10 # Typical XAUUSD spread in points, 1 point = $0.01
+  slippage_points: 2 # Conservative slippage assumption in points
+  long_swap_per_lot_per_day: -30.0 # Overnight swap per 1.0 lot per 24h for long positions
+  short_swap_per_lot_per_day: -10.0 # Overnight swap per 1.0 lot per 24h for short positions
+
+# Important financial news filter.
+# Weekday follows Python convention: Monday=0 ... Friday=4 ... Sunday=6.
+# Times use the broker/data timestamp timezone.
+news_filter:
+  enabled: true
+  avoid_windows:
+    - name: "美国重要数据默认窗口"
+      weekday: 4
+      start: "20:00"
+      end: "22:00"

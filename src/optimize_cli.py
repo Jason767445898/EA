@@ -130,6 +130,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="不恢复之前的Optuna研究（重新开始）",
     )
+    parser.add_argument(
+        "--wf-window-trials",
+        type=int,
+        default=80,
+        help="Walk-Forward每个训练窗口采样优化的参数组合数 (默认: 80)",
+    )
 
     return parser.parse_args(argv)
 
@@ -441,6 +447,8 @@ def main(argv: list[str] | None = None) -> int:
                     wf_cfg = WalkForwardConfig(
                         train_years=5, test_years=1, step_years=1,
                         fitness_fn=args.fitness,
+                        window_trials=args.wf_window_trials,
+                        optimize_tiers=tuple(sorted(tiers_set)),
                     )
                     full_data = load_csv(args.data)
                     full_data = filter_dates(

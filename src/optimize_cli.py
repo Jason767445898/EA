@@ -27,11 +27,14 @@ from datetime import datetime
 from src.config import load_config
 from src.data_loader import load_csv, filter_dates
 from src.optimizer import (
+    apply_params,
     create_param_specs,
-    run_grid_search,
-    run_optuna_study,
+    evaluate_trial,
+    generate_sobol_vectors,
     rank_results,
     print_top_results,
+    run_grid_search,
+    run_optuna_study,
     save_optimization_results,
 )
 
@@ -56,11 +59,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # ── 优化控制 ──────────────────────────────────────────────────────
     parser.add_argument(
         "--algo",
-        choices=["grid", "optuna", "both"],
+        choices=["grid", "optuna", "both", "exhaustive"],
         default="both",
         help=(
             "搜索算法: grid=网格搜索, optuna=贝叶斯优化, "
-            "both=先grid后optuna (默认: both)"
+            "both=先grid后optuna, exhaustive=穷举6阶段流水线 (默认: both)"
         ),
     )
     parser.add_argument(
@@ -181,6 +184,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="自动WFA门控: 最低OOS交易笔数 (默认: 100)",
     )
 
+    # ── 穷举搜索专用参数 ──────────────────────────────────────────────
+    parser.add_argument(
+        "--sobol-samples",
+        type=int,
+        default=10000,
+        help="Sobol序列采样点数 (默认: 10000, 仅--algo exhaustive)",
+    )
+    parser.add_argument(
+        "--tpe-seeds",
+        type=int,
+        default=8,
+        help="多起点Optuna随机种子数 (默认: 8, 仅--algo exhaustive)",
+    )
+    parser.add_argument(
+        "--candidates",
+        type=int,
+        default=8,
+        help="最终输出候选参数组数量 (默认: 8, 仅--algo exhaustive)",
+    )
+    parser.add_argument(
+        "--gpu",
+        action="store_true",
+        help="启用GPU加速 (macOS自动使用MPS/MLX, 无GPU则静默回退到CPU)",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="从断点恢复上次中断的穷举搜索 (仅--algo exhaustive)",
+    )
+
     return parser.parse_args(argv)
 
 
@@ -219,6 +252,376 @@ def _check_oos_gate(best_live: dict, args: argparse.Namespace) -> tuple[bool, li
         for passed, text in checks
     ]
     return all(passed for passed, _ in checks), reasons
+
+
+# ---------------------------------------------------------------------------
+# 穷举搜索 — 6阶段流水线
+# ---------------------------------------------------------------------------
+
+
+def _setup_gpu() -> str:
+    """检测并配置GPU后端。返回后端名称 (mlx/mps/cpu)。"""
+    try:
+        import mlx.core as mx
+        _ = mx.array([1.0, 2.0, 3.0])
+        return "mlx"
+    except ImportError:
+        pass
+    try:
+        import torch
+        if torch.backends.mps.is_available():
+            return "mps"
+    except ImportError:
+        pass
+    return "cpu"
+
+
+def _save_checkpoint(data: list[dict], path: str, fmt: str = "csv") -> None:
+    """保存中间结果为断点文件。"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if fmt == "csv":
+        import csv as _csv_mod
+        if not data:
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                pass
+            return
+        keys = sorted(data[0].keys())
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            writer = _csv_mod.DictWriter(f, fieldnames=keys)
+            writer.writeheader()
+            writer.writerows(data)
+    elif fmt == "json":
+        import json
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2, default=str)
+
+
+def _load_checkpoint(path: str, fmt: str = "csv") -> list[dict] | None:
+    """加载断点文件，若不存在则返回None。"""
+    if not os.path.exists(path):
+        return None
+    if fmt == "csv":
+        import csv as _csv_mod
+        with open(path, "r", encoding="utf-8") as f:
+            reader = _csv_mod.DictReader(f)
+            return list(reader)
+    elif fmt == "json":
+        import json
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return None
+
+
+def _save_yaml_candidates(
+    candidates: list[dict],
+    config: dict,
+    output_dir: str,
+) -> str:
+    """将候选参数保存为嵌套YAML配置文件。
+
+    使用 :func:`apply_params` 将扁平化参数字典映射回嵌套格式，
+    确保输出的YAML与 ``load_config()`` 兼容。
+    """
+    import yaml
+
+    live_dir = os.path.join(output_dir, "live_candidates")
+    os.makedirs(live_dir, exist_ok=True)
+
+    for i, c in enumerate(candidates, 1):
+        yaml_path = os.path.join(live_dir, f"candidate_{i:02d}.yaml")
+        cfg = apply_params(config, c["params"])
+        with open(yaml_path, "w", encoding="utf-8") as yf:
+            yaml.dump(cfg, yf, allow_unicode=True, default_flow_style=False)
+
+    return live_dir
+
+
+def _apply_quality_filters(
+    results: list[dict],
+    fitness_fn: str,
+) -> list[dict]:
+    """4层反过拟合过滤。
+
+    1. 剔除回测执行失败的 trial
+    2. 剔除 fitness <= 0 的 trial
+    3. 剔除交易笔数过少的 trial (<30笔)
+    4. 按 fitness 降序排序，保留前200条供聚类使用
+    """
+    from src.optimizer import score_trial
+
+    valid: list[dict] = []
+    for r in results:
+        if "error" in r:
+            continue
+        if "fitness" not in r and "params" in r:
+            r["fitness"] = score_trial(r, fitness_fn)
+        if r.get("fitness", 0) <= 0:
+            continue
+        summary = r.get("summary", {})
+        if summary.get("total_trades", 0) < 30:
+            continue
+        valid.append(r)
+
+    valid.sort(key=lambda x: x.get("fitness", 0), reverse=True)
+    return valid[:200]
+
+
+def _cluster_diverse_candidates(
+    filtered: list[dict],
+    n_candidates: int,
+) -> list[dict]:
+    """多样性聚类 — 从过滤后的trial中选取表现好且参数差异大的候选。
+
+    使用贪心算法：先取fitness最高的，然后依次选取与已选候选
+    参数向量欧氏距离最远的trial。
+    """
+    if len(filtered) <= n_candidates:
+        return filtered
+
+    param_keys = sorted(filtered[0]["params"].keys())
+
+    def _param_vector(p: dict) -> list[float]:
+        return [float(p["params"].get(k, 0)) for k in param_keys]
+
+    def _euclidean(a: list[float], b: list[float]) -> float:
+        return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+    selected: list[dict] = [filtered[0]]
+    selected_vecs: list[list[float]] = [_param_vector(filtered[0])]
+
+    for trial in filtered[1:]:
+        if len(selected) >= n_candidates:
+            break
+        vec = _param_vector(trial)
+        min_dist = min(_euclidean(vec, sv) for sv in selected_vecs)
+        if min_dist > 0.01:
+            selected.append(trial)
+            selected_vecs.append(vec)
+
+    return selected
+
+
+def _run_exhaustive_pipeline(
+    args: argparse.Namespace,
+    config: dict,
+    data: dict,
+    tiers_set: set[int],
+    storage: str,
+) -> int:
+    """穷举搜索6阶段流水线 — Sobol覆盖 + 多起点Optuna + 反过拟合 + 多样性聚类。
+
+    返回0表示成功，1表示失败或用户中断。
+    """
+    from src.exhaustive_search import run_multi_seed_optuna
+    from src.optimizer import create_param_specs, score_trial
+
+    output = args.output
+    os.makedirs(output, exist_ok=True)
+
+    # ── GPU 加速检测 ──────────────────────────────────────────────
+    gpu_backend = "cpu"
+    if args.gpu:
+        gpu_backend = _setup_gpu()
+        print(f"[穷举] GPU加速: {gpu_backend}", file=sys.stderr)
+        os.environ["EA_GPU_BACKEND"] = gpu_backend
+
+    # ── 规格与向量生成 ──────────────────────────────────────────
+    specs = create_param_specs(tiers=tiers_set)
+    print(f"[穷举] 参数空间: {len(specs)} 维, 层级 {sorted(tiers_set)}",
+          file=sys.stderr)
+
+    # ══════════════════════════════════════════════════════════════
+    # Phase 1: Sobol 序列覆盖
+    # ══════════════════════════════════════════════════════════════
+    checkpoint_sobol = os.path.join(output, "sobol_vectors.csv")
+    sobol_vectors: list[dict] = []
+
+    if args.resume:
+        loaded = _load_checkpoint(checkpoint_sobol, fmt="csv")
+        if loaded is not None:
+            sobol_vectors = loaded
+            print(f"[穷举] Phase1 断点恢复: {len(sobol_vectors)} Sobol向量",
+                  file=sys.stderr)
+
+    if not sobol_vectors:
+        print(f"[穷举] Phase1: 生成 {args.sobol_samples} 个Sobol向量...",
+              file=sys.stderr)
+        raw_vectors = generate_sobol_vectors(specs, n=args.sobol_samples, seed=42)
+        sobol_vectors = [{"params": v} for v in raw_vectors]
+        _save_checkpoint(sobol_vectors, checkpoint_sobol, fmt="csv")
+        print(f"[穷举] Phase1 完成: {len(sobol_vectors)} 向量 → {checkpoint_sobol}",
+              file=sys.stderr)
+
+    # ══════════════════════════════════════════════════════════════
+    # Phase 2: 并行 IS 评估
+    # ══════════════════════════════════════════════════════════════
+    checkpoint_sobol_results = os.path.join(output, "sobol_results.csv")
+    sobol_results: list[dict] = []
+
+    if args.resume:
+        loaded = _load_checkpoint(checkpoint_sobol_results, fmt="csv")
+        if loaded is not None:
+            sobol_results = loaded
+            print(f"[穷举] Phase2 断点恢复: {len(sobol_results)} 条评估记录",
+                  file=sys.stderr)
+
+    if not sobol_results:
+        print(f"[穷举] Phase2: 并行评估 {len(sobol_vectors)} 个Sobol向量...",
+              file=sys.stderr)
+        try:
+            from src.parallel_runner import BatchBacktestRunner
+
+            param_sets = [v["params"] for v in sobol_vectors]
+            runner = BatchBacktestRunner(n_jobs=args.jobs)
+            raw_results = runner.evaluate_batch(param_sets, data, config)
+
+            for i, eval_result in enumerate(raw_results):
+                entry: dict = {"params": param_sets[i]}
+                if "error" in eval_result:
+                    entry["error"] = eval_result["error"]
+                else:
+                    entry["summary"] = eval_result.get("summary", {})
+                    entry["fitness"] = score_trial(
+                        eval_result, args.fitness,
+                    )
+                sobol_results.append(entry)
+
+            _save_checkpoint(sobol_results, checkpoint_sobol_results, fmt="csv")
+            print(f"[穷举] Phase2 完成: {len(sobol_results)} 条 → {checkpoint_sobol_results}",
+                  file=sys.stderr)
+        except KeyboardInterrupt:
+            print("\n[穷举] Phase2 被用户中断", file=sys.stderr)
+            return 1
+
+    # ══════════════════════════════════════════════════════════════
+    # Phase 3: 多起点 Optuna (SQLite 内置断点续跑)
+    # ══════════════════════════════════════════════════════════════
+    print(f"[穷举] Phase3: 多起点Optuna ({args.tpe_seeds} seeds, "
+          f"{args.trials} trials/seed)...", file=sys.stderr)
+
+    validate_data_optuna = None
+    if args.fitness in ("oos_sharpe", "oos_composite"):
+        if args.validate_start and args.validate_end:
+            from src.data_loader import load_csv, filter_dates
+            validate_data_optuna = load_csv(args.data)
+            validate_data_optuna = filter_dates(
+                validate_data_optuna, args.validate_start, args.validate_end,
+            )
+        else:
+            print("[穷举] 警告: OOS适应度需要 --validate-start/--validate-end",
+                  file=sys.stderr)
+
+    try:
+        optuna_results = run_multi_seed_optuna(
+            specs,
+            data,
+            config,
+            seeds=list(range(42, 42 + args.tpe_seeds)),
+            n_trials=args.trials,
+            validate_data=validate_data_optuna,
+            fitness_fn=args.fitness,
+            n_jobs=args.jobs,
+            study_name_base=args.study_name,
+            storage=storage,
+        )
+        print(f"[穷举] Phase3 完成: {len(optuna_results)} Optuna trials",
+              file=sys.stderr)
+    except KeyboardInterrupt:
+        print("\n[穷举] Phase3 被用户中断 (Optuna study已保存)", file=sys.stderr)
+        return 1
+
+    # ── 合并 Sobol + Optuna 结果 ──────────────────────────────
+    merged: list[dict] = list(sobol_results)
+    merged.extend(optuna_results)
+    print(f"[穷举] 合并结果: {len(merged)} 条 (Sobol {len(sobol_results)} + "
+          f"Optuna {len(optuna_results)})", file=sys.stderr)
+
+    # ══════════════════════════════════════════════════════════════
+    # Phase 4: 4层反过拟合过滤
+    # ══════════════════════════════════════════════════════════════
+    checkpoint_filtered = os.path.join(output, "filtered_trials.json")
+    filtered: list[dict] = []
+
+    if args.resume:
+        loaded = _load_checkpoint(checkpoint_filtered, fmt="json")
+        if loaded is not None:
+            filtered = loaded
+            print(f"[穷举] Phase4 断点恢复: {len(filtered)} 条通过过滤",
+                  file=sys.stderr)
+
+    if not filtered:
+        print(f"[穷举] Phase4: 4层反过拟合过滤 ({len(merged)} 条)...",
+              file=sys.stderr)
+        filtered = _apply_quality_filters(merged, args.fitness)
+        _save_checkpoint(filtered, checkpoint_filtered, fmt="json")
+        print(f"[穷举] Phase4 完成: {len(filtered)} 条通过 → {checkpoint_filtered}",
+              file=sys.stderr)
+
+    # ══════════════════════════════════════════════════════════════
+    # Phase 5: 多样性聚类
+    # ══════════════════════════════════════════════════════════════
+    checkpoint_diverse = os.path.join(output, "diverse_candidates.json")
+    diverse_candidates: list[dict] = []
+
+    if args.resume:
+        loaded = _load_checkpoint(checkpoint_diverse, fmt="json")
+        if loaded is not None:
+            diverse_candidates = loaded
+            print(f"[穷举] Phase5 断点恢复: {len(diverse_candidates)} 候选",
+                  file=sys.stderr)
+
+    if not diverse_candidates:
+        print(f"[穷举] Phase5: 多样性聚类 (目标 {args.candidates} 候选)...",
+              file=sys.stderr)
+        diverse_candidates = _cluster_diverse_candidates(
+            filtered, args.candidates,
+        )
+        _save_checkpoint(diverse_candidates, checkpoint_diverse, fmt="json")
+        print(f"[穷举] Phase5 完成: {len(diverse_candidates)} 候选 → {checkpoint_diverse}",
+              file=sys.stderr)
+
+    # ══════════════════════════════════════════════════════════════
+    # Phase 6: 候选输出 — CSV + 嵌套YAML
+    # ══════════════════════════════════════════════════════════════
+    print(f"[穷举] Phase6: 输出 {len(diverse_candidates)} 候选...",
+          file=sys.stderr)
+
+    csv_path = os.path.join(output, "exhaustive_candidates.csv")
+    param_keys = sorted(set(
+        k for c in diverse_candidates
+        for k in c.get("params", {})
+    ))
+    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+        import csv as _csv_mod
+        fields = ["rank", "fitness"] + param_keys
+        writer = _csv_mod.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        for i, c in enumerate(diverse_candidates, 1):
+            row: dict = {"rank": i, "fitness": c.get("fitness", 0)}
+            for pk in param_keys:
+                row[pk] = c.get("params", {}).get(pk, "")
+            writer.writerow(row)
+    print(f"[穷举] 候选CSV → {os.path.abspath(csv_path)}", file=sys.stderr)
+
+    live_dir = _save_yaml_candidates(diverse_candidates, config, output)
+    print(f"[穷举] 候选YAML → {os.path.abspath(live_dir)}/", file=sys.stderr)
+
+    # ── 排名展示 ──────────────────────────────────────────────
+    if diverse_candidates:
+        print("\n" + "=" * 60, file=sys.stderr)
+        print("  穷举搜索完成 — 多样性候选组", file=sys.stderr)
+        print("=" * 60, file=sys.stderr)
+        for i, c in enumerate(diverse_candidates, 1):
+            print(
+                f"  #{i} fitness={c.get('fitness', 0):.4f}",
+                file=sys.stderr,
+            )
+
+    print(
+        f"\n[穷举] 所有结果 → {os.path.abspath(output)}/",
+        file=sys.stderr,
+    )
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -313,6 +716,9 @@ def main(argv: list[str] | None = None) -> int:
         print("[优化器] 已删除旧study数据库（--no-resume）", file=sys.stderr)
 
     storage = f"sqlite:///{db_path}"
+
+    if args.algo == "exhaustive":
+        return _run_exhaustive_pipeline(args, config, data, tiers_set, storage)
 
     # ── 6. 运行优化 ──────────────────────────────────────────────────
     all_results: list[dict] = []

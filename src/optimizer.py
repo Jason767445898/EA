@@ -1701,3 +1701,21 @@ def run_optuna_study(
             print(f"  {k} = {v}", file=sys.stderr)
 
     return ranked
+
+
+# ---------------------------------------------------------------------------
+# 穷举搜索 — Sobol序列重导出
+# ---------------------------------------------------------------------------
+
+
+def generate_sobol_vectors(
+    specs: list[ParamSpec],
+    n: int = 10000,
+    seed: int = 42,
+) -> list[dict[str, float]]:
+    """使用 Sobol 低差异序列生成均匀覆盖参数空间的向量。
+
+    Lazy import 避免循环依赖（exhaustive_search.py 也 import optimizer.py）。
+    """
+    from src.exhaustive_search import generate_sobol_vectors as _impl
+    return _impl(specs, n=n, seed=seed)

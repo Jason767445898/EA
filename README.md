@@ -278,6 +278,7 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 | `output_optimize/best_overall.csv` | 全局最优参数 |
 | `output_optimize/optimize.db` | Optuna SQLite 持久化数据库 |
 | `output_optimize/validate_report_YYYYMMDD_HHMM.txt` | IS/OOS 对比表 + Walk-Forward 分析报告 |
+| `output_optimize/walk_forward_windows_YYYYMMDD_HHMM.csv` | Walk-Forward 逐窗口明细 |
 
 ### 特性
 
@@ -305,6 +306,8 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 | **DSR** (Deflated Sharpe Ratio) | 多次试验选择偏差修正后的显著性 | p < 0.05 |
 
 早期无成本结果仅供参考：默认配置 WFE ≈ 0.35，Optuna 最优 WFE ≈ 0.11。当前版本加入实盘成本与逐窗口重新优化后，应以新生成的 `validate_report_YYYYMMDD_HHMM.txt` 为准。
+
+截至 2026-06-22 的最近一次完整运行中，最佳单次 OOS 组合为 OOS Sharpe 0.3141、OOS 收益 7.97%、OOS 回撤 20.07%，但 Walk-Forward 汇总 WFE=0.0000、OOS Sharpe=-0.0713±1.1158、DSR p=0.9998，不建议进入实盘参数阶段。后续优化应使用独立 `--output` 目录保存每轮结果，并优先尝试 `--fitness oos_composite`，避免只按样本内收益筛选。
 
 ### 验证集分离
 

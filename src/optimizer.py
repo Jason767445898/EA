@@ -462,6 +462,81 @@ def filter_dates_for_optimize(
     return filter_dates(data, start_str, end_str)
 
 
+def _run_backtest_pipeline(
+    data: dict[str, np.ndarray],
+    cfg: dict,
+    cache: IndicatorCache | None = None,
+) -> tuple[BacktestResult, dict]:
+    """执行单个数据窗口的指标、信号、回测和摘要流水线。"""
+    data_copy = dict(data)
+
+    psar = None
+    if cache is not None:
+        psar = cache.get_psar(cfg["psar"]["step"], cfg["psar"]["maximum"])
+    if psar is None:
+        psar = calc_psar(
+            data_copy["high"],
+            data_copy["low"],
+            cfg["psar"]["step"],
+            cfg["psar"]["maximum"],
+        )
+
+    atr_short = None
+    if cache is not None:
+        atr_short = cache.get_atr(cfg["atr"]["short_period"])
+    if atr_short is None:
+        atr_short = calc_atr(
+            data_copy["high"],
+            data_copy["low"],
+            data_copy["close"],
+            cfg["atr"]["short_period"],
+        )
+
+    atr_long = None
+    if cache is not None:
+        atr_long = cache.get_atr(cfg["atr"]["long_period"])
+    if atr_long is None:
+        atr_long = calc_atr(
+            data_copy["high"],
+            data_copy["low"],
+            data_copy["close"],
+            cfg["atr"]["long_period"],
+        )
+
+    macd_cached = None
+    if cache is not None:
+        macd_cached = cache.get_macd(
+            cfg["macd"]["fast"],
+            cfg["macd"]["slow"],
+            cfg["macd"]["signal"],
+        )
+    if macd_cached is not None:
+        _, _, histogram = macd_cached
+    else:
+        macd_line, signal_line, histogram = calc_macd(
+            data_copy["close"],
+            cfg["macd"]["fast"],
+            cfg["macd"]["slow"],
+            cfg["macd"]["signal"],
+        )
+
+    signals = generate_signals(
+        data_copy["high"],
+        data_copy["low"],
+        data_copy["close"],
+        psar,
+        histogram,
+        atr_short,
+        atr_long,
+        cfg,
+    )
+    data_copy["atr_short"] = atr_short
+
+    result = run_backtest(data_copy, signals, cfg)
+    summary = compute_summary(result, initial_capital=10000.0)
+    return result, summary
+
+
 # ── 单次试验评估 ──────────────────────────────────────────
 
 
@@ -501,84 +576,8 @@ def evaluate_trial(
     except Exception as e:
         return {"error": f"配置应用失败: {e}"}
 
-    # ── 浅拷贝data字典，避免污染调用方 ─────────────────────
-    data_copy = dict(data)
-
     try:
-        # ── 2-3. 计算指标（cache优先，与main.py:130-157流程完全一致） ──
-
-        # PSAR — cache优先
-        psar = None
-        if cache is not None:
-            psar = cache.get_psar(cfg["psar"]["step"], cfg["psar"]["maximum"])
-        if psar is None:
-            psar = calc_psar(
-                data_copy["high"],
-                data_copy["low"],
-                cfg["psar"]["step"],
-                cfg["psar"]["maximum"],
-            )
-
-        # ATR(短) — cache优先
-        atr_short = None
-        if cache is not None:
-            atr_short = cache.get_atr(cfg["atr"]["short_period"])
-        if atr_short is None:
-            atr_short = calc_atr(
-                data_copy["high"],
-                data_copy["low"],
-                data_copy["close"],
-                cfg["atr"]["short_period"],
-            )
-
-        # ATR(长) — cache优先
-        atr_long = None
-        if cache is not None:
-            atr_long = cache.get_atr(cfg["atr"]["long_period"])
-        if atr_long is None:
-            atr_long = calc_atr(
-                data_copy["high"],
-                data_copy["low"],
-                data_copy["close"],
-                cfg["atr"]["long_period"],
-            )
-
-        # MACD — cache优先
-        macd_cached = None
-        if cache is not None:
-            macd_cached = cache.get_macd(
-                cfg["macd"]["fast"], cfg["macd"]["slow"], cfg["macd"]["signal"]
-            )
-        if macd_cached is not None:
-            macd_line, signal_line, histogram = macd_cached
-        else:
-            macd_line, signal_line, histogram = calc_macd(
-                data_copy["close"],
-                cfg["macd"]["fast"],
-                cfg["macd"]["slow"],
-                cfg["macd"]["signal"],
-            )
-
-        # ── 4. 生成信号 ──────────────────────────────────────────
-        signals = generate_signals(
-            data_copy["high"],
-            data_copy["low"],
-            data_copy["close"],
-            psar,
-            histogram,
-            atr_short,
-            atr_long,
-            cfg,
-        )
-
-        # ── 5. 将ATR附加到数据字典（回测引擎内部依赖此键） ──
-        data_copy["atr_short"] = atr_short
-
-        # ── 6. 运行回测 ──────────────────────────────────────────
-        result = run_backtest(data_copy, signals, cfg)
-
-        # ── 7. 计算统计摘要 ──────────────────────────────────────
-        summary = compute_summary(result, initial_capital=10000.0)
+        result, summary = _run_backtest_pipeline(data, cfg, cache=cache)
 
     except Exception as e:
         return {"error": f"回测流水线异常: {e}"}
@@ -1146,48 +1145,14 @@ def evaluate_trial_oos(
     cfg = apply_params(base_config, trial_params)
 
     # ── IS 评估 ───────────────────────────────────────────
-    is_d = dict(is_data)
     try:
-        psar = calc_psar(is_d["high"], is_d["low"],
-                          cfg["psar"]["step"], cfg["psar"]["maximum"])
-        atr_short = calc_atr(is_d["high"], is_d["low"], is_d["close"],
-                              cfg["atr"]["short_period"])
-        atr_long = calc_atr(is_d["high"], is_d["low"], is_d["close"],
-                             cfg["atr"]["long_period"])
-        macd_line, signal_line, histogram = calc_macd(
-            is_d["close"],
-            cfg["macd"]["fast"], cfg["macd"]["slow"], cfg["macd"]["signal"],
-        )
-        signals = generate_signals(
-            is_d["high"], is_d["low"], is_d["close"],
-            psar, histogram, atr_short, atr_long, cfg,
-        )
-        is_d["atr_short"] = atr_short
-        is_result = run_backtest(is_d, signals, cfg)
-        is_summary = compute_summary(is_result, initial_capital=10000.0)
+        is_result, is_summary = _run_backtest_pipeline(is_data, cfg)
     except Exception as exc:
         return {"error": f"IS评估失败: {exc}"}
 
     # ── OOS 评估（相同参数） ──────────────────────────────
-    oos_d = dict(oos_data)
     try:
-        psar_oos = calc_psar(oos_d["high"], oos_d["low"],
-                              cfg["psar"]["step"], cfg["psar"]["maximum"])
-        atr_short_oos = calc_atr(oos_d["high"], oos_d["low"], oos_d["close"],
-                                  cfg["atr"]["short_period"])
-        atr_long_oos = calc_atr(oos_d["high"], oos_d["low"], oos_d["close"],
-                                 cfg["atr"]["long_period"])
-        macd_line_oos, signal_line_oos, hist_oos = calc_macd(
-            oos_d["close"],
-            cfg["macd"]["fast"], cfg["macd"]["slow"], cfg["macd"]["signal"],
-        )
-        signals_oos = generate_signals(
-            oos_d["high"], oos_d["low"], oos_d["close"],
-            psar_oos, hist_oos, atr_short_oos, atr_long_oos, cfg,
-        )
-        oos_d["atr_short"] = atr_short_oos
-        oos_result = run_backtest(oos_d, signals_oos, cfg)
-        oos_summary = compute_summary(oos_result, initial_capital=10000.0)
+        oos_result, oos_summary = _run_backtest_pipeline(oos_data, cfg)
     except Exception as exc:
         return {"error": f"OOS评估失败: {exc}"}
 

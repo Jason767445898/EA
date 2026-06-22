@@ -75,6 +75,172 @@ class BacktestResult:
     final_balance: float = 10000.0
 
 
+@dataclass(frozen=True)
+class RiskSettings:
+    """回测过程中使用的风险配置快照。"""
+
+    fixed_lot_size: float
+    position_sizing: str
+    risk_per_trade_pct: float
+    min_lot_size: float
+    max_lot_size: float
+    lot_step: float
+    pending_order_expiry_bars: int
+
+
+@dataclass(frozen=True)
+class ExecutionSettings:
+    """回测过程中使用的执行成本配置快照。"""
+
+    entry_commission: float
+    exit_commission: float
+    spread_half: float
+    slippage_dollar: float
+    long_swap: float
+    short_swap: float
+
+
+# ---------------------------------------------------------------------------
+# 内部辅助函数
+# ---------------------------------------------------------------------------
+
+
+def _parse_risk_settings(config: dict) -> RiskSettings:
+    """从配置字典提取风险相关设置。"""
+    risk = config["risk"]
+    fixed_lot_size = float(risk["fixed_lot_size"])
+    return RiskSettings(
+        fixed_lot_size=fixed_lot_size,
+        position_sizing=risk.get("position_sizing", "fixed"),
+        risk_per_trade_pct=float(risk.get("risk_per_trade_pct", 1.0)),
+        min_lot_size=float(risk.get("min_lot_size", fixed_lot_size)),
+        max_lot_size=float(risk.get("max_lot_size", fixed_lot_size)),
+        lot_step=float(risk.get("lot_step", 0.01)),
+        pending_order_expiry_bars=int(risk["pending_order_expiry_bars"]),
+    )
+
+
+def _parse_execution_settings(config: dict) -> ExecutionSettings:
+    """从配置字典提取成交成本相关设置。"""
+    execution = config.get("execution", {})
+    return ExecutionSettings(
+        entry_commission=float(execution.get("entry_commission", 0.0)),
+        exit_commission=float(execution.get("exit_commission", 0.0)),
+        spread_half=float(execution.get("spread_points", 0.0)) * 0.01 / 2.0,
+        slippage_dollar=float(execution.get("slippage_points", 0.0)) * 0.01,
+        long_swap=float(execution.get("long_swap_per_lot_per_day", 0.0)),
+        short_swap=float(execution.get("short_swap_per_lot_per_day", 0.0)),
+    )
+
+
+def _index_signals(signals: list[Signal]) -> dict[int, list[Signal]]:
+    """按信号K线索引分组，便于逐K线O(1)查找。"""
+    sig_map: dict[int, list[Signal]] = {}
+    for signal in signals:
+        sig_map.setdefault(signal.bar_index, []).append(signal)
+    return sig_map
+
+
+def _hhmm_to_minutes(value: str) -> int:
+    """将``HH:MM``字符串转换为当日分钟数。"""
+    hour_s, minute_s = value.split(":", 1)
+    return int(hour_s) * 60 + int(minute_s)
+
+
+def _is_news_blocked(
+    dates: np.ndarray,
+    bar_index: int,
+    config: dict,
+) -> bool:
+    """判断执行K线是否落入重要数据避开窗口。"""
+    news_cfg = config.get("news_filter", {})
+    if not news_cfg.get("enabled", False):
+        return False
+
+    dt = dates[bar_index].astype("datetime64[m]")
+    day = dt.astype("datetime64[D]")
+    minutes = int((dt - day) / np.timedelta64(1, "m"))
+    # numpy day ordinal 1970-01-01 为周四；转成 Monday=0。
+    weekday = int((day.astype(int) + 3) % 7)
+
+    for window in news_cfg.get("avoid_windows", []):
+        wday = window.get("weekday")
+        if wday is not None and int(wday) != weekday:
+            continue
+
+        start_min = _hhmm_to_minutes(window.get("start", "00:00"))
+        end_min = _hhmm_to_minutes(window.get("end", "00:00"))
+        if start_min <= end_min:
+            if start_min <= minutes < end_min:
+                return True
+        else:
+            if minutes >= start_min or minutes < end_min:
+                return True
+    return False
+
+
+def _entry_fill_price(
+    direction: str,
+    base_price: float,
+    execution: ExecutionSettings,
+) -> float:
+    """按方向将点差和滑点计入建仓价。"""
+    if direction == "long":
+        return base_price + execution.spread_half + execution.slippage_dollar
+    return base_price - execution.spread_half - execution.slippage_dollar
+
+
+def _exit_fill_price(
+    direction: str,
+    base_price: float,
+    execution: ExecutionSettings,
+) -> float:
+    """按方向将点差和滑点计入平仓价。"""
+    if direction == "long":
+        return base_price - execution.spread_half - execution.slippage_dollar
+    return base_price + execution.spread_half + execution.slippage_dollar
+
+
+def _swap_pnl(
+    position: dict,
+    exit_bar: int,
+    dates: np.ndarray,
+    execution: ExecutionSettings,
+) -> float:
+    """按实际持仓时长折算隔夜利息。"""
+    entry_dt = dates[position["entry_bar"]].astype("datetime64[m]")
+    exit_dt = dates[exit_bar].astype("datetime64[m]")
+    minutes_held = max(0.0, float((exit_dt - entry_dt) / np.timedelta64(1, "m")))
+    days_held = minutes_held / (24.0 * 60.0)
+    rate = execution.long_swap if position["direction"] == "long" else execution.short_swap
+    return rate * position["lot_size"] * days_held
+
+
+def _round_lot(raw_lot: float, risk: RiskSettings) -> float:
+    """按最小/最大手数和步长约束仓位。"""
+    clipped = min(max(raw_lot, risk.min_lot_size), risk.max_lot_size)
+    steps = round(clipped / risk.lot_step)
+    return round(max(risk.min_lot_size, steps * risk.lot_step), 4)
+
+
+def _calc_lot_size(
+    entry_price: float,
+    sl_price: float,
+    balance: float,
+    risk: RiskSettings,
+) -> float:
+    """按配置计算本笔交易手数。"""
+    if risk.position_sizing == "fixed":
+        return _round_lot(risk.fixed_lot_size, risk)
+
+    risk_cash = balance * risk.risk_per_trade_pct / 100.0
+    stop_distance = abs(entry_price - sl_price)
+    risk_per_lot = stop_distance * 100.0
+    if risk_cash <= 0 or risk_per_lot <= 0:
+        return _round_lot(risk.fixed_lot_size, risk)
+    return _round_lot(risk_cash / risk_per_lot, risk)
+
+
 # ---------------------------------------------------------------------------
 # 公共API
 # ---------------------------------------------------------------------------
@@ -110,20 +276,8 @@ def run_backtest(
     n = len(high)
 
     # ── 配置扩展 ────────────────────────────────────────────────────
-    fixed_lot_size = config["risk"]["fixed_lot_size"]
-    position_sizing = config["risk"].get("position_sizing", "fixed")
-    risk_per_trade_pct = float(config["risk"].get("risk_per_trade_pct", 1.0))
-    min_lot_size = float(config["risk"].get("min_lot_size", fixed_lot_size))
-    max_lot_size = float(config["risk"].get("max_lot_size", fixed_lot_size))
-    lot_step = float(config["risk"].get("lot_step", 0.01))
-    expiry_bars = config["risk"]["pending_order_expiry_bars"]
-    execution = config.get("execution", {})
-    entry_commission = float(execution.get("entry_commission", 0.0))
-    exit_commission = float(execution.get("exit_commission", 0.0))
-    spread_half = float(execution.get("spread_points", 0.0)) * 0.01 / 2.0
-    slippage_dollar = float(execution.get("slippage_points", 0.0)) * 0.01
-    long_swap = float(execution.get("long_swap_per_lot_per_day", 0.0))
-    short_swap = float(execution.get("short_swap_per_lot_per_day", 0.0))
+    risk = _parse_risk_settings(config)
+    execution = _parse_execution_settings(config)
 
     # ── 可变状态 ────────────────────────────────────────────────────
     balance: float = 10000.0
@@ -132,82 +286,9 @@ def run_backtest(
     trades: list[Trade] = []
     equity_curve: list[dict] = []
 
-    # 按bar_index索引信号以实现O(1)查找。
-    sig_map: dict[int, list[Signal]] = {}
-    for s in signals:
-        sig_map.setdefault(s.bar_index, []).append(s)
+    sig_map = _index_signals(signals)
 
-    # ── 嵌套辅助函数（闭包捕获可变状态） ────────────────────────
-
-    def _hhmm_to_minutes(value: str) -> int:
-        hour_s, minute_s = value.split(":", 1)
-        return int(hour_s) * 60 + int(minute_s)
-
-    def _is_news_blocked(bar_index: int) -> bool:
-        """判断执行K线是否落入重要数据避开窗口。"""
-        news_cfg = config.get("news_filter", {})
-        if not news_cfg.get("enabled", False):
-            return False
-
-        dt = dates[bar_index].astype("datetime64[m]")
-        day = dt.astype("datetime64[D]")
-        minutes = int((dt - day) / np.timedelta64(1, "m"))
-        # numpy day ordinal 1970-01-01 为周四；转成 Monday=0。
-        weekday = int((day.astype(int) + 3) % 7)
-
-        for window in news_cfg.get("avoid_windows", []):
-            wday = window.get("weekday")
-            if wday is not None and int(wday) != weekday:
-                continue
-
-            start_min = _hhmm_to_minutes(window.get("start", "00:00"))
-            end_min = _hhmm_to_minutes(window.get("end", "00:00"))
-            if start_min <= end_min:
-                if start_min <= minutes < end_min:
-                    return True
-            else:
-                if minutes >= start_min or minutes < end_min:
-                    return True
-        return False
-
-    def _entry_fill_price(direction: str, base_price: float) -> float:
-        """按方向将点差和滑点计入建仓价。"""
-        if direction == "long":
-            return base_price + spread_half + slippage_dollar
-        return base_price - spread_half - slippage_dollar
-
-    def _exit_fill_price(direction: str, base_price: float) -> float:
-        """按方向将点差和滑点计入平仓价。"""
-        if direction == "long":
-            return base_price - spread_half - slippage_dollar
-        return base_price + spread_half + slippage_dollar
-
-    def _swap_pnl(pos: dict, exit_bar: int) -> float:
-        """按实际持仓时长折算隔夜利息。"""
-        entry_dt = dates[pos["entry_bar"]].astype("datetime64[m]")
-        exit_dt = dates[exit_bar].astype("datetime64[m]")
-        minutes_held = max(0.0, float((exit_dt - entry_dt) / np.timedelta64(1, "m")))
-        days_held = minutes_held / (24.0 * 60.0)
-        rate = long_swap if pos["direction"] == "long" else short_swap
-        return rate * pos["lot_size"] * days_held
-
-    def _round_lot(raw_lot: float) -> float:
-        """按最小/最大手数和步长约束仓位。"""
-        clipped = min(max(raw_lot, min_lot_size), max_lot_size)
-        steps = round(clipped / lot_step)
-        return round(max(min_lot_size, steps * lot_step), 4)
-
-    def _calc_lot_size(entry_price: float, sl_price: float) -> float:
-        """按配置计算本笔交易手数。"""
-        if position_sizing == "fixed":
-            return _round_lot(float(fixed_lot_size))
-
-        risk_cash = balance * risk_per_trade_pct / 100.0
-        stop_distance = abs(entry_price - sl_price)
-        risk_per_lot = stop_distance * 100.0
-        if risk_cash <= 0 or risk_per_lot <= 0:
-            return _round_lot(float(fixed_lot_size))
-        return _round_lot(risk_cash / risk_per_lot)
+    # ── 嵌套辅助函数（仅捕获回测可变状态） ────────────────────────
 
     def _open_pos(
         direction: str,
@@ -217,7 +298,7 @@ def run_backtest(
         tp_price: float,
     ) -> None:
         nonlocal position, balance
-        lot_size = _calc_lot_size(entry_price, sl_price)
+        lot_size = _calc_lot_size(entry_price, sl_price, balance, risk)
         position = {
             "direction": direction,
             "entry_price": entry_price,
@@ -225,9 +306,9 @@ def run_backtest(
             "sl": sl_price,
             "tp": tp_price,
             "lot_size": lot_size,
-            "entry_commission": entry_commission * lot_size,
+            "entry_commission": execution.entry_commission * lot_size,
         }
-        balance -= entry_commission * lot_size
+        balance -= execution.entry_commission * lot_size
 
     def _close_pos(
         exit_price: float,
@@ -240,14 +321,14 @@ def run_backtest(
         if pos is None:
             return
 
-        actual_exit_price = _exit_fill_price(pos["direction"], exit_price)
+        actual_exit_price = _exit_fill_price(pos["direction"], exit_price, execution)
         pos_lot = pos["lot_size"]
         if pos["direction"] == "long":
             pnl = (actual_exit_price - pos["entry_price"]) * pos_lot * 100.0
         else:
             pnl = (pos["entry_price"] - actual_exit_price) * pos_lot * 100.0
 
-        pnl += _swap_pnl(pos, exit_bar) - exit_commission * pos_lot
+        pnl += _swap_pnl(pos, exit_bar, dates, execution) - execution.exit_commission * pos_lot
 
         balance += pnl
         trade_pnl = pnl - pos.get("entry_commission", 0.0)
@@ -275,7 +356,11 @@ def run_backtest(
             if high[i] >= pending_order["price"]:
                 _open_pos(
                     direction="long",
-                    entry_price=_entry_fill_price("long", pending_order["price"]),
+                    entry_price=_entry_fill_price(
+                        "long",
+                        pending_order["price"],
+                        execution,
+                    ),
                     entry_bar=i,
                     sl_price=pending_order["sl_price"],
                     tp_price=pending_order["tp_price"],
@@ -286,7 +371,7 @@ def run_backtest(
 
         # (b) 取消过期的挂单
         if pending_order is not None:
-            if pending_order["bar_index"] + expiry_bars < i:
+            if pending_order["bar_index"] + risk.pending_order_expiry_bars < i:
                 pending_order = None
 
         # (c) 管理已开多头仓位
@@ -340,7 +425,7 @@ def run_backtest(
             execution_bar = i + 1
             if execution_bar >= n:
                 break
-            if _is_news_blocked(execution_bar):
+            if _is_news_blocked(dates, execution_bar, config):
                 continue
             if sig.type == "long" and sig.entry_type == "buy_stop":
                 pending_order = {
@@ -353,7 +438,11 @@ def run_backtest(
             elif sig.type == "short" and sig.entry_type == "market":
                 _open_pos(
                     direction="short",
-                    entry_price=_entry_fill_price("short", data["open"][execution_bar]),
+                    entry_price=_entry_fill_price(
+                        "short",
+                        data["open"][execution_bar],
+                        execution,
+                    ),
                     entry_bar=execution_bar,
                     sl_price=sig.sl_price,
                     tp_price=sig.tp_price,

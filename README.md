@@ -224,7 +224,7 @@ PYTHONPATH=. python src/main.py \
 
 ### 参数优化结果（样本内，2010–2022）
 
-Tier 1 网格搜索（78,390 组合）及 Optuna 贝叶斯优化的样本内表现对比：
+Tier 1 网格搜索（79,800 组合）及 Optuna 贝叶斯优化的样本内表现对比：
 
 | 配置 | 收益率% | Sharpe | 最大回撤% | 胜率% | 交易笔数 |
 |------|---------|--------|-----------|-------|---------|
@@ -265,19 +265,23 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
+| `--data` | （必填） | CSV 数据文件路径（必填） |
+| `--config` | `config/default.yaml` | 基础配置 YAML 路径 |
 | `--algo` | `both` | 搜索算法：`grid`（网格搜索）/ `optuna`（贝叶斯优化）/ `both`（两阶段） |
 | `--fitness` | `composite` | 适应度函数：`calmar` / `sharpe` / `composite` / `oos_sharpe` / `oos_composite` |
+| `--tiers` | `1,2,3` | 优化参数层级，逗号分隔（默认全部） |
 | `--trials` | 500 | Optuna 试验次数（仅 `optuna`/`both` 有效） |
 | `--jobs` | 4 | 并行 worker 进程数 |
 | `--start` | 2010-01-01 | 优化起始日期 |
 | `--end` | 2022-12-31 | 优化结束日期 |
-| `--validate-start DATE` | 样本外验证起始日期（可选） | — |
-| `--validate-end DATE` | 样本外验证结束日期（可选） | — |
+| `--validate-start` | 可选 | 样本外验证起始日期，格式 YYYY-MM-DD |
+| `--validate-end` | 可选 | 样本外验证结束日期，格式 YYYY-MM-DD |
 | `--output` | `output_optimize/` | 输出目录 |
 | `--study-name` | `gold_ea_optimize` | Optuna 研究名称（用于断点续跑） |
 | `--no-resume` | 否 | 不恢复之前的 Optuna 研究 |
 | `--wf-window-trials` | 80 | Walk-Forward 每个训练窗口采样优化的参数组合数 |
 | `--wf-mode` | `auto` | `auto`=OOS门控通过才跑 WFA；`always`=强制跑；`skip`=跳过 |
+| `--skip-walk-forward` | — | 兼容旧参数：等同于 `--wf-mode skip` |
 | `--wf-min-oos-sharpe` | 0.0 | 自动 WFA 门控：最低 OOS Sharpe |
 | `--wf-min-oos-return` | 0.0 | 自动 WFA 门控：最低 OOS 收益率% |
 | `--wf-min-oos-pf` | 1.05 | 自动 WFA 门控：最低 OOS Profit Factor |
@@ -347,7 +351,8 @@ PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \
 ```
 EA/
 ├── config/
-│   └── default.yaml            # 33 个可配置参数及默认值
+│   ├── default.yaml            # 30 个可配置参数及默认值
+│   ├── live_candidate_robust_*.yaml  # 实盘候选参数变体（10 个）
 ├── data/
 │   └── XAUUSD_H1_data.csv      # 2004–2026 历史数据（125,206 行）
 ├── docs/
@@ -386,7 +391,7 @@ EA/
 │   ├── test_indicators.py       # 指标计算测试
 │   ├── test_strategy.py         # 策略信号测试
 │   ├── test_reporting.py        # 报表生成测试
-│   ├── test_optimizer.py        # 优化器测试（45 个）
+│   ├── test_optimizer.py        # 优化器测试（62 个）
 │   ├── test_walk_forward.py
 │   └── test_integration.py      # 端到端集成测试
 ├── output/                      # 回测输出根目录
@@ -408,7 +413,7 @@ EA/
 
 ### 运行测试
 
-项目包含 216 个单元测试和集成测试，覆盖所有模块：
+项目包含 222 个单元测试和集成测试，覆盖所有模块：
 
 ```bash
 # 运行全部测试
@@ -418,7 +423,7 @@ python -m pytest tests/ -v
 python -m pytest tests/test_strategy.py -v
 
 # 运行单个测试用例
-python -m pytest tests/test_indicators.py::test_psar_values -v
+python -m pytest tests/test_indicators.py::test_psar_returns_array -v
 
 # 显示覆盖率（需安装 pytest-cov）
 python -m pytest tests/ -v --cov=src

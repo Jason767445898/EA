@@ -457,7 +457,11 @@ def main(argv: list[str] | None = None) -> int:
                     print("[验证] 已跳过 Walk-Forward 分析 (--skip-walk-forward)", file=sys.stderr)
                 else:
                     try:
-                        from src.walk_forward import WalkForwardConfig, run_walk_forward
+                        from src.walk_forward import (
+                            WalkForwardConfig,
+                            run_walk_forward,
+                            save_walk_forward_csv,
+                        )
                         wf_cfg = WalkForwardConfig(
                             train_years=5, test_years=1, step_years=1,
                             fitness_fn=args.fitness,
@@ -473,6 +477,12 @@ def main(argv: list[str] | None = None) -> int:
                             specs, config, full_data, wf_cfg, n_jobs=1,
                         )
                         if wf_result.window_results:
+                            wf_csv_path = os.path.join(
+                                args.output,
+                                "walk_forward_windows_"
+                                f"{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                            )
+                            save_walk_forward_csv(wf_result, wf_csv_path)
                             wf_hdr = "=" * 78
                             wf_title = "  步行前进分析 (Walk-Forward)"
                             wf_report = [
@@ -489,6 +499,11 @@ def main(argv: list[str] | None = None) -> int:
                             ]
                             for line in wf_report:
                                 print(line, file=sys.stderr)
+                            print(
+                                f"[验证] Walk-Forward逐窗口结果已保存至 "
+                                f"{os.path.abspath(wf_csv_path)}",
+                                file=sys.stderr,
+                            )
                             report_lines.extend(wf_report)
                             report_lines.append("")
                     except Exception as exc:

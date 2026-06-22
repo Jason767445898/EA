@@ -34,6 +34,8 @@ def _make_cfg(**overrides) -> dict:
             cfg[k] = v
     if not has_news_override:
         cfg["news_filter"]["enabled"] = False
+    if "risk" not in overrides or "position_sizing" not in overrides.get("risk", {}):
+        cfg["risk"]["position_sizing"] = "fixed"
     if not has_execution_override:
         cfg["execution"].update({
             "entry_commission": 0.0,
@@ -987,6 +989,37 @@ class TestConfigDriven:
         # (102 - 100) * 0.5 * 100 = 100
         assert result.trades[0].pnl == pytest.approx(100.0)
 
+    def test_risk_pct_position_sizing_compounds_with_balance(self) -> None:
+        """risk_pct模式按当前余额计算手数，盈利后下一笔手数随权益增加。"""
+        cfg = _make_cfg(risk={
+            "position_sizing": "risk_pct",
+            "risk_per_trade_pct": 1.0,
+            "min_lot_size": 0.01,
+            "max_lot_size": 10.0,
+            "lot_step": 0.01,
+        })
+
+        n = 12
+        high = np.array([100.0, 101.0, 101.0, 102.0, 105.0, 101.0,
+                         101.0, 102.0, 103.0, 106.0, 107.0, 108.0],
+                        dtype=np.float64)
+        low = np.full(n, 99.0, dtype=np.float64)
+        low[2:5] = 100.5
+        low[7:10] = 101.5
+        close = np.full(n, 100.0, dtype=np.float64)
+        data = _make_data(n, high=high, low=low, close=close)
+
+        sigs = [
+            _sig_long(idx=1, entry=101.0, sl=100.0, tp=105.0),
+            _sig_long(idx=6, entry=102.0, sl=101.0, tp=106.0),
+        ]
+        result = run_backtest(data, sigs, cfg)
+
+        assert len(result.trades) == 2
+        assert result.trades[0].lot_size == pytest.approx(1.0)
+        # 第一笔盈利400美元，第二笔按10400余额的1%风险开仓：104 / (1*100) = 1.04手。
+        assert result.trades[1].lot_size == pytest.approx(1.04)
+
     def test_expiry_bars_from_config(self) -> None:
         """更改pending_order_expiry_bars影响BST是否过期。"""
         cfg_short = _make_cfg(risk={"pending_order_expiry_bars": 1})
@@ -1041,9 +1074,10 @@ class TestExecutionCostsAndNewsFilter:
         assert t.exit_price == pytest.approx(99.93)
         price_pnl = (99.93 - 100.07) * 0.1 * 100.0
         swap = -30.0 * 0.1 * (27.0 / 24.0)
-        expected = price_pnl + swap - 3.5
+        expected = price_pnl + swap - (3.5 + 3.5) * t.lot_size
         assert t.pnl == pytest.approx(round(expected, 2))
-        assert result.final_balance == pytest.approx(9988.22)
+        expected_balance = 10000.0 + expected
+        assert result.final_balance == pytest.approx(round(expected_balance, 2))
 
     def test_news_window_skips_new_entries(self) -> None:
         cfg = _make_cfg(

@@ -38,6 +38,8 @@ def _make_cfg(**overrides) -> dict:
             cfg[k] = v
     if not has_news_override:
         cfg["news_filter"]["enabled"] = False
+    if "risk" not in overrides or "position_sizing" not in overrides.get("risk", {}):
+        cfg["risk"]["position_sizing"] = "fixed"
     if not has_execution_override:
         cfg["execution"].update({
             "entry_commission": 0.0,
@@ -140,9 +142,9 @@ class TestLongSignalPsarCrossAboveHigh:
         assert s.type == "long"
         assert s.bar_index == 4
         assert s.entry_type == "buy_stop"
-        # BST价格 = psar[4] + buy_stop_offset_points × 0.01
+        # 默认旧口径：BST价格 = high[4] + buy_stop_offset_points × 0.01
         offset_dollar = cfg["risk"]["buy_stop_offset_points"] * 0.01
-        assert s.entry_price == pytest.approx(psar[4] + offset_dollar)
+        assert s.entry_price == pytest.approx(high[4] + offset_dollar)
 
     def test_long_no_signal_psar_below_high(self) -> None:
         """PSAR保持在前高下方→不产生多头信号。"""
@@ -202,7 +204,7 @@ class TestLongSignalPsarCrossAboveHigh:
         assert long_signals[0].bar_index == 3
 
     def test_long_buy_stop_price_correct(self) -> None:
-        """Buy Stop价格 = 信号K线SAR点位 + buy_stop_offset_points × 0.01。"""
+        """默认Buy Stop价格 = 信号K线最高价 + buy_stop_offset_points × 0.01。"""
         cfg = _make_cfg(risk={"buy_stop_offset_points": 35})
 
         n = 6
@@ -212,6 +214,33 @@ class TestLongSignalPsarCrossAboveHigh:
         close = high - 0.5
 
         # 在第4根K线穿越：psar[4] > high[3] && psar[3] <= high[2]
+        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
+                        dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(high, low, close, psar, macd_hist,
+                                   atr_short, atr_long, cfg)
+        long_signals = [s for s in signals if s.type == "long"]
+        assert len(long_signals) == 1
+
+        expected_entry = high[4] + 35 * 0.01
+        assert long_signals[0].entry_price == pytest.approx(expected_entry)
+
+    def test_long_buy_stop_price_can_use_sar_mode(self) -> None:
+        """显式配置sar模式时，Buy Stop价格可使用SAR点位加偏移。"""
+        cfg = _make_cfg(risk={
+            "buy_stop_offset_points": 35,
+            "long_entry_price_mode": "sar",
+        })
+
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+
         psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
                         dtype=np.float64)
         macd_hist = np.zeros(n, dtype=np.float64)
@@ -353,8 +382,8 @@ class TestStopLossTakeProfit:
         assert len(long_signals) == 1, f"Expected 1 long, got {len(long_signals)}"
 
         s = long_signals[0]
-        # 入场价 = psar[信号K线] + 偏移量
-        expected_entry = psar[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
+        # 入场价 = high[信号K线] + 偏移量
+        expected_entry = high[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
         # 止损 = 入场价 - atr_short[信号K线] * sl_multiplier
         expected_sl = expected_entry - atr_short[s.bar_index] * 2.0
         assert s.sl_price == pytest.approx(expected_sl)
@@ -407,7 +436,7 @@ class TestStopLossTakeProfit:
 
         s = long_signals[0]
         assert s.bar_index == 5
-        expected_entry = psar[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
+        expected_entry = high[s.bar_index] + cfg["risk"]["buy_stop_offset_points"] * 0.01
         expected_tp = expected_entry + atr_long[s.bar_index] * 4.0
         assert s.tp_price == pytest.approx(expected_tp)
 
@@ -635,7 +664,7 @@ class TestPointToDollarConversion:
         s = long_signals[0]
         assert s.bar_index == 6, f"Expected signal at bar 6, got {s.bar_index}"
         # 50点 × 0.01美元 = 0.50美元偏移量
-        assert s.entry_price == pytest.approx(psar[s.bar_index] + 0.50)
+        assert s.entry_price == pytest.approx(high[s.bar_index] + 0.50)
 
     def test_short_trailing_points_to_dollars(self) -> None:
         """固定追踪点数转换为美元：200点→2.00美元。"""

@@ -39,6 +39,7 @@ class Trade:
         exit_time:   出场K线的Datetime64时间。
         entry_price: 成交价格（美元）。
         exit_price:  出场价格（美元）。
+        lot_size:    本笔交易手数。
         entry_bar:   入场K线的基于零的索引。
         exit_bar:    出场K线的基于零的索引。
         pnl:         **账户美元**净盈亏（已扣除手续费与隔夜利息；点差/滑点通过成交价体现）。
@@ -51,6 +52,7 @@ class Trade:
     exit_time: np.datetime64
     entry_price: float
     exit_price: float
+    lot_size: float
     entry_bar: int
     exit_bar: int
     pnl: float
@@ -65,7 +67,7 @@ class BacktestResult:
         trades:        按时间顺序排列的 :class:`Trade` 记录列表。
         equity_curve:  每根K线的字典列表，包含键 ``date``、
             ``bar_index``、``equity``、``drawdown``、``position``。
-        final_balance: 最终账户余额（初始资金 ± 盈亏总和）。
+        final_balance: 最终账户余额（逐笔成交、成本和盈亏累计后的账户资金）。
     """
 
     trades: list[Trade] = field(default_factory=list)
@@ -108,7 +110,12 @@ def run_backtest(
     n = len(high)
 
     # ── 配置扩展 ────────────────────────────────────────────────────
-    lot_size = config["risk"]["fixed_lot_size"]
+    fixed_lot_size = config["risk"]["fixed_lot_size"]
+    position_sizing = config["risk"].get("position_sizing", "fixed")
+    risk_per_trade_pct = float(config["risk"].get("risk_per_trade_pct", 1.0))
+    min_lot_size = float(config["risk"].get("min_lot_size", fixed_lot_size))
+    max_lot_size = float(config["risk"].get("max_lot_size", fixed_lot_size))
+    lot_step = float(config["risk"].get("lot_step", 0.01))
     expiry_bars = config["risk"]["pending_order_expiry_bars"]
     execution = config.get("execution", {})
     entry_commission = float(execution.get("entry_commission", 0.0))
@@ -182,7 +189,25 @@ def run_backtest(
         minutes_held = max(0.0, float((exit_dt - entry_dt) / np.timedelta64(1, "m")))
         days_held = minutes_held / (24.0 * 60.0)
         rate = long_swap if pos["direction"] == "long" else short_swap
-        return rate * lot_size * days_held
+        return rate * pos["lot_size"] * days_held
+
+    def _round_lot(raw_lot: float) -> float:
+        """按最小/最大手数和步长约束仓位。"""
+        clipped = min(max(raw_lot, min_lot_size), max_lot_size)
+        steps = round(clipped / lot_step)
+        return round(max(min_lot_size, steps * lot_step), 4)
+
+    def _calc_lot_size(entry_price: float, sl_price: float) -> float:
+        """按配置计算本笔交易手数。"""
+        if position_sizing == "fixed":
+            return _round_lot(float(fixed_lot_size))
+
+        risk_cash = balance * risk_per_trade_pct / 100.0
+        stop_distance = abs(entry_price - sl_price)
+        risk_per_lot = stop_distance * 100.0
+        if risk_cash <= 0 or risk_per_lot <= 0:
+            return _round_lot(float(fixed_lot_size))
+        return _round_lot(risk_cash / risk_per_lot)
 
     def _open_pos(
         direction: str,
@@ -192,14 +217,17 @@ def run_backtest(
         tp_price: float,
     ) -> None:
         nonlocal position, balance
+        lot_size = _calc_lot_size(entry_price, sl_price)
         position = {
             "direction": direction,
             "entry_price": entry_price,
             "entry_bar": entry_bar,
             "sl": sl_price,
             "tp": tp_price,
+            "lot_size": lot_size,
+            "entry_commission": entry_commission * lot_size,
         }
-        balance -= entry_commission
+        balance -= entry_commission * lot_size
 
     def _close_pos(
         exit_price: float,
@@ -213,14 +241,16 @@ def run_backtest(
             return
 
         actual_exit_price = _exit_fill_price(pos["direction"], exit_price)
+        pos_lot = pos["lot_size"]
         if pos["direction"] == "long":
-            pnl = (actual_exit_price - pos["entry_price"]) * lot_size * 100.0
+            pnl = (actual_exit_price - pos["entry_price"]) * pos_lot * 100.0
         else:
-            pnl = (pos["entry_price"] - actual_exit_price) * lot_size * 100.0
+            pnl = (pos["entry_price"] - actual_exit_price) * pos_lot * 100.0
 
-        pnl += _swap_pnl(pos, exit_bar) - exit_commission
+        pnl += _swap_pnl(pos, exit_bar) - exit_commission * pos_lot
 
         balance += pnl
+        trade_pnl = pnl - pos.get("entry_commission", 0.0)
 
         trades.append(Trade(
             direction=pos["direction"],
@@ -228,9 +258,10 @@ def run_backtest(
             exit_time=dates[exit_bar],
             entry_price=pos["entry_price"],
             exit_price=actual_exit_price,
+            lot_size=pos_lot,
             entry_bar=pos["entry_bar"],
             exit_bar=exit_bar,
-            pnl=round(pnl, 2),
+            pnl=round(trade_pnl, 2),
             exit_reason=exit_reason,
         ))
         position = None
@@ -336,9 +367,9 @@ def run_backtest(
         if _pos is not None:
             mark = close[i]
             if _pos["direction"] == "long":
-                unrealized = (mark - _pos["entry_price"]) * lot_size * 100.0
+                unrealized = (mark - _pos["entry_price"]) * _pos["lot_size"] * 100.0
             else:
-                unrealized = (_pos["entry_price"] - mark) * lot_size * 100.0
+                unrealized = (_pos["entry_price"] - mark) * _pos["lot_size"] * 100.0
 
         equity = balance + unrealized
         if equity > peak_equity:

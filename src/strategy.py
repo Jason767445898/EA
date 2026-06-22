@@ -70,7 +70,9 @@ def generate_signals(
 
             psar[i] > high[i-1]  AND  psar[i-1] <= high[i-2]
 
-        买入止损价格 = ``psar[i] + buy_stop_offset_points × 0.01``。
+        买入止损价格默认 = ``high[i] + buy_stop_offset_points × 0.01``。
+        若 ``risk.long_entry_price_mode`` 为 ``"sar"``，则使用
+        ``psar[i] + buy_stop_offset_points × 0.01``。
 
     空头入场（市价）:
         当 **MACD柱状线下穿零轴** 时触发::
@@ -100,6 +102,7 @@ def generate_signals(
     tp_mult = config["atr"]["tp_multiplier"]
     offset_pts = config["risk"]["buy_stop_offset_points"]
     offset_dollar = offset_pts * 0.01  # XAUUSD 1点 = $0.01
+    long_entry_mode = config["risk"].get("long_entry_price_mode", "signal_high")
 
     n = len(high)
     signals: list[Signal] = []
@@ -113,7 +116,8 @@ def generate_signals(
 
         # ── 多头：PSAR上穿前一根K线高点 ───────────────
         if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
-            entry_price = psar[i] + offset_dollar
+            entry_base = psar[i] if long_entry_mode == "sar" else high[i]
+            entry_price = entry_base + offset_dollar
             sl_price = entry_price - atr_short[i] * sl_mult
             tp_price = entry_price + atr_long[i] * tp_mult
 

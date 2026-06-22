@@ -49,6 +49,7 @@ def _trade(
         exit_time=np.datetime64("2020-01-01T00:00") + exit_bar,
         entry_price=entry_price,
         exit_price=exit_price,
+        lot_size=0.1,
         entry_bar=entry_bar,
         exit_bar=exit_bar,
         pnl=pnl,
@@ -342,22 +343,24 @@ class TestGenerateTradeCsv:
             # 标题行
             assert lines[0] == (
                 "direction,entry_time,exit_time,entry_price,exit_price,"
-                "entry_bar,exit_bar,pnl,exit_reason"
+                "lot_size,entry_bar,exit_bar,pnl,exit_reason"
             )
             assert len(lines) == 3  # 标题行 + 2笔交易
 
             # 第二行（第一笔交易）
             row1 = lines[1].split(",")
             assert row1[0] == "long"
-            assert row1[6] == "5"  # exit_bar
-            assert row1[7] == "50.0"  # pnl
-            assert row1[8] == "take_profit"
+            assert row1[5] == "0.1"  # lot_size
+            assert row1[7] == "5"  # exit_bar
+            assert row1[8] == "50.0"  # pnl
+            assert row1[9] == "take_profit"
 
             # 第三行（第二笔交易）
             row2 = lines[2].split(",")
             assert row2[0] == "short"
-            assert row2[7] == "-20.0"
-            assert row2[8] == "stop_loss"
+            assert row2[5] == "0.1"
+            assert row2[8] == "-20.0"
+            assert row2[9] == "stop_loss"
         finally:
             os.unlink(tmp_path)
 

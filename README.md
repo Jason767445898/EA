@@ -15,10 +15,11 @@ XAUUSD（黄金/美元）H1 时间框架的量化交易策略回测系统。纯 
 
 ### 核心特性
 
-- **非对称入场**: 做多基于 Parabolic SAR 上穿突破（在 SAR 点位挂 Buy Stop），做空基于 MACD histogram 下穿零轴（下一根K线开盘市价执行）
+- **非对称入场**: 做多基于 Parabolic SAR 上穿突破（默认在信号K线最高价上方挂 Buy Stop，可配置为 SAR 点位），做空基于 MACD histogram 下穿零轴（下一根K线开盘市价执行）
 - **双周期 ATR 风控**: 短周期 ATR（14）用于初始止损和多单移动止损，长周期 ATR（50）用于止盈
 - **非对称移动止损**: 做多使用 ATR 动态移动止损，做空使用固定点数移动止损
-- **实盘成本建模**: 回测计入建仓/平仓手续费、点差、滑点、隔夜利息，并支持重要金融数据发布时间过滤
+- **实盘成本建模**: 回测计入按手数缩放的建仓/平仓手续费、点差、滑点、隔夜利息，并支持重要金融数据发布时间过滤
+- **复利仓位管理**: 默认按当前总资金的固定风险百分比开仓，支持最小/最大手数和手数步长约束
 - **纯 Python 实现**: 仅依赖 NumPy、Pandas，无回测框架绑定
 - **无未来函数**: 严格逐 K 线仿真，信号生成与回测分离
 - **全参数可配置**: 策略中所有未明确定义的参数均以 YAML 配置对外暴露
@@ -101,7 +102,7 @@ PYTHONPATH=. python src/main.py \
 | 维度 | 做多（Long） | 做空（Short） |
 |------|-------------|-------------|
 | **触发信号** | Parabolic SAR 上破前一根 K 线最高价 | MACD 柱状图下穿零轴 |
-| **入场方式** | 在 SAR 点位挂 Buy Stop，下一根K线起有效 | 下一根K线开盘市价执行 |
+| **入场方式** | 默认在信号K线最高价上方挂 Buy Stop，下一根K线起有效 | 下一根K线开盘市价执行 |
 | **初始止损** | ATR(14) × 1.5 | ATR(14) × 1.5 |
 | **止盈** | ATR(50) × 3.0 | ATR(50) × 3.0 |
 | **移动止损** | ATR(14) × 2.0（动态，随波动率调整） | 固定 200 点（保守设计） |
@@ -110,7 +111,7 @@ PYTHONPATH=. python src/main.py \
 
 1. 计算 Parabolic SAR 指标（步长 0.02，最大值 0.2）
 2. 当 SAR 值从下方穿越前一根 K 线的最高价时，产生做多信号
-3. 在当前 SAR 点位上方偏移 20 点处挂 Buy Stop 单
+3. 默认在信号K线最高价上方偏移 20 点处挂 Buy Stop 单；如需复现 SAR 点位口径，可设 `risk.long_entry_price_mode: sar`
 4. 若挂单在 `pending_order_expiry_bars`（5 根）内未被触发，自动撤销
 5. 初始止损 = 入场价 − ATR(14) × 1.5
 6. 止盈 = 入场价 + ATR(50) × 3.0
@@ -169,8 +170,14 @@ PYTHONPATH=. python src/main.py \
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
 | `risk.short_fixed_trail_points` | 200 | 空单固定移动止损距离（点数，XAUUSD 1 点 = $0.01） |
-| `risk.buy_stop_offset_points` | 20 | Buy Stop 挂单在 SAR 点位上方的偏移点数 |
-| `risk.fixed_lot_size` | 0.1 | 固定交易手数 |
+| `risk.buy_stop_offset_points` | 20 | Buy Stop 挂单偏移点数 |
+| `risk.long_entry_price_mode` | signal_high | 多头 Buy Stop 基准价：`signal_high`=信号K线最高价，`sar`=SAR点位 |
+| `risk.fixed_lot_size` | 0.1 | 固定手数模式下的交易手数 |
+| `risk.position_sizing` | risk_pct | 仓位模式：`risk_pct` 按当前总资金风险百分比复利开仓，`fixed` 使用固定手数 |
+| `risk.risk_per_trade_pct` | 1.0 | `risk_pct` 模式下每笔交易风险占当前总资金百分比 |
+| `risk.min_lot_size` | 0.01 | 最小交易手数 |
+| `risk.max_lot_size` | 10.0 | 最大交易手数 |
+| `risk.lot_step` | 0.01 | 手数四舍五入步长 |
 | `risk.allow_hedging` | false | 是否允许同时持有多单和空单 |
 | `risk.allow_pyramiding` | false | 是否允许加仓（已有持仓时追加同向订单） |
 | `risk.pending_order_expiry_bars` | 5 | 未成交 Buy Stop 挂单的过期 K 线数 |
@@ -179,8 +186,8 @@ PYTHONPATH=. python src/main.py \
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| `execution.entry_commission` | 3.5 | 建仓手续费（账户货币） |
-| `execution.exit_commission` | 3.5 | 平仓手续费（账户货币） |
+| `execution.entry_commission` | 3.5 | 每 1.0 手建仓手续费（账户货币，按实际手数缩放） |
+| `execution.exit_commission` | 3.5 | 每 1.0 手平仓手续费（账户货币，按实际手数缩放） |
 | `execution.spread_points` | 10 | 典型点差，1 点 = $0.01 |
 | `execution.slippage_points` | 2 | 保守滑点假设，1 点 = $0.01 |
 | `execution.long_swap_per_lot_per_day` | -30.0 | 多单每 1.0 手每 24 小时隔夜利息 |

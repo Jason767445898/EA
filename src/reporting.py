@@ -169,14 +169,14 @@ def _compute_sharpe(equity_curve: list[dict]) -> float:
 def generate_trade_csv(trades: list[Trade], filepath: str) -> None:
     """写入每行一笔交易的CSV文件。
 
-    列: ``direction,entry_time,exit_time,entry_price,exit_price,
+    列: ``direction,entry_time,exit_time,entry_price,exit_price,lot_size,
     entry_bar,exit_bar,pnl,exit_reason``。
     """
     with open(filepath, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow([
             "direction", "entry_time", "exit_time", "entry_price",
-            "exit_price", "entry_bar", "exit_bar", "pnl", "exit_reason",
+            "exit_price", "lot_size", "entry_bar", "exit_bar", "pnl", "exit_reason",
         ])
         for t in trades:
             writer.writerow([
@@ -185,6 +185,7 @@ def generate_trade_csv(trades: list[Trade], filepath: str) -> None:
                 t.exit_time,
                 t.entry_price,
                 t.exit_price,
+                t.lot_size,
                 t.entry_bar,
                 t.exit_bar,
                 t.pnl,

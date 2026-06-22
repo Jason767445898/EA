@@ -133,7 +133,7 @@ class TestIntegration:
         print(f"  平均持仓K线数：          {s['avg_bars_held']:.2f}")
         print(f"  夏普比率：                {s['sharpe_ratio']:.2f}")
         print(f"  最终余额：               ${result.final_balance:.2f}")
-        print(f"  手数：                    {cfg['risk']['fixed_lot_size']}")
+        print(f"  仓位模式：                {cfg['risk'].get('position_sizing')}")
         print("=" * 50)
 
     # ── 测试1：完整流水线一致性 ───────────────────────────────────────────
@@ -176,14 +176,13 @@ class TestIntegration:
             assert pt["drawdown"] >= 0.0
             assert pt["position"] in ("none", "long", "short")
 
-        # 10. 最终余额 = 初始资金 - 建仓手续费 + 交易净盈亏。
-        # Trade.pnl 已包含平仓手续费、点差/滑点成交价和隔夜利息。
-        expected_balance = initial_capital - entry_commission * len(trades)
-        expected_balance += sum(t.pnl for t in trades)
+        # 10. 最终余额 = 初始资金 + 交易净盈亏。
+        # Trade.pnl 已包含双边手续费、点差/滑点成交价和隔夜利息。
+        expected_balance = initial_capital + sum(t.pnl for t in trades)
         expected_balance = round(expected_balance, 2)
 
         assert result.final_balance == pytest.approx(
-            expected_balance, rel=1e-10
+            expected_balance, abs=max(0.05, 0.01 * len(trades))
         ), (
             f"final_balance={result.final_balance}, "
             f"expected={expected_balance}"

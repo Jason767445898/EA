@@ -9,7 +9,7 @@
 - `config/default.yaml` — 33 configurable parameters with sensible defaults
 - `tests/` — 216 个单元 + 集成测试，零失败
 - `data/XAUUSD_H1_data.csv` — ~125K rows of H1 OHLCV from 2004–2026 for backtesting
-- `非对称双驱黄金EA.md` — Original strategy spec (Chinese)
+- `docs/strategy/非对称双驱黄金EA.md` — Original strategy spec (Chinese)
 - `tests/test_optimizer.py` — 45 个优化器单元 + 集成测试
 - `tests/test_walk_forward.py` — 11 个步行前进单元 + 集成测试
 
@@ -38,7 +38,7 @@
 - **优化器测试**：`python -m pytest tests/test_optimizer.py -v`
 - **Run tests**: `python -m pytest tests/ -v`
 - **Set PYTHONPATH**: `PYTHONPATH=. python src/main.py ...` or equivalent
-- The spec doc (`非对称双驱黄金EA.md`) is the **authoritative requirements source**. Do not make up the unknown parameters; treat them as configuration variables to expose in `config/default.yaml`.
+- The spec doc (`docs/strategy/非对称双驱黄金EA.md`) is the **authoritative requirements source**. Do not make up the unknown parameters; treat them as configuration variables to expose in `config/default.yaml`.
 - **Preserve the asymmetric design**: different entry logic, different trailing-stop logic per direction. Do not collapse into symmetric logic.
 - All comments and docstrings are in Chinese. Keep them in Chinese.
 

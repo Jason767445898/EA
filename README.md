@@ -331,6 +331,21 @@ EA/
 │   └── default.yaml            # 33 个可配置参数及默认值
 ├── data/
 │   └── XAUUSD_H1_data.csv      # 2004–2026 历史数据（125,206 行）
+├── docs/
+│   ├── strategy/
+│   │   └── 非对称双驱黄金EA.md  # 策略设计文档
+│   ├── optimization/
+│   │   └── 参数优化全流程命令.md
+│   ├── audit/
+│   │   └── AUDIT.md
+│   └── video/
+│       └── 实盘7个月_非对称黄金交易策略_视频详解.md
+├── media/
+│   ├── video.mp4               # 原始视频资料
+│   └── transcripts/            # 视频转写输出
+├── archive/
+│   └── config/
+│       └── default_backup.yaml  # 历史配置备份
 ├── src/
 │   ├── __init__.py              # 包初始化
 │   ├── main.py                  # CLI 入口，完整流程编排
@@ -360,8 +375,8 @@ EA/
 │       ├── equity.csv           # 权益曲线数据
 │       ├── equity.png           # 权益曲线 + 回撤图
 │       └── report.txt           # 回测摘要报告
+├── output_optimize/             # 优化器输出和断点文件
 ├── AGENTS.md                    # 项目规范与约束
-├── 非对称双驱黄金EA.md          # 策略设计文档
 ├── requirements.txt             # Python 依赖
 ├── pyproject.toml               # pytest 配置
 └── README.md                    # 本文件

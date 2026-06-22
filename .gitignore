@@ -2,8 +2,11 @@ __pycache__/
 *.pyc
 *.pyo
 output/
+output_video/
 .DS_Store
 .pytest_cache/
+.codex_transcribe/
+.omo/
 *.egg-info/
 dist/
 build/

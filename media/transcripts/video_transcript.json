@@ -1,5 +1,5 @@
 {
-  "video": "video.mp4",
+  "video": "media/video.mp4",
   "model": "base",
   "language": "zh",
   "detected_language": "zh",

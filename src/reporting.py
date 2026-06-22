@@ -9,9 +9,50 @@ from __future__ import annotations
 
 import csv
 import math
+import os
+import tempfile
 from typing import Any
 
+
+def _ensure_matplotlib_runtime_dirs() -> None:
+    """确保Matplotlib和Fontconfig使用可写缓存目录。"""
+
+    def _is_writable_dir(path: str) -> bool:
+        if not path:
+            return False
+        try:
+            os.makedirs(path, exist_ok=True)
+            probe = tempfile.TemporaryFile(dir=path)
+            probe.close()
+            return True
+        except OSError:
+            return False
+
+    cache_root = os.path.join(tempfile.gettempdir(), "ea_matplotlib_cache")
+    mpl_dir = os.path.join(cache_root, "matplotlib")
+    xdg_dir = os.path.join(cache_root, "xdg")
+    fontconfig_dir = os.path.join(xdg_dir, "fontconfig")
+
+    if not _is_writable_dir(os.environ.get("MPLCONFIGDIR", "")):
+        os.makedirs(mpl_dir, exist_ok=True)
+        os.environ["MPLCONFIGDIR"] = mpl_dir
+
+    xdg_env = os.environ.get("XDG_CACHE_HOME", "")
+    fontconfig_env_dir = os.path.join(xdg_env, "fontconfig") if xdg_env else ""
+    if not _is_writable_dir(xdg_env) or not _is_writable_dir(fontconfig_env_dir):
+        os.makedirs(fontconfig_dir, exist_ok=True)
+        os.environ["XDG_CACHE_HOME"] = xdg_dir
+    else:
+        os.makedirs(fontconfig_env_dir, exist_ok=True)
+
+
+_ensure_matplotlib_runtime_dirs()
+
+import matplotlib
 import matplotlib.dates as mdates
+
+matplotlib.use("Agg", force=True)
+
 import matplotlib.pyplot as plt
 
 from datetime import datetime

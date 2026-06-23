@@ -1,6 +1,6 @@
 # XAUUSD H1 量化回测系统
 
-非对称双驱黄金交易策略。纯 Python（NumPy + Pandas），逐 K 线仿真回测，零框架依赖。2010–2025，~93k H1 K 线。
+PSAR 对称双驱黄金交易策略（长/短均以 PSAR 触发入场，移动止损维持非对称）。纯 Python（NumPy + Pandas），逐 K 线仿真回测，零框架依赖。2010–2025，~93k H1 K 线。
 
 > 代码规范与架构见 [`AGENTS.md`](AGENTS.md)。
 
@@ -212,11 +212,11 @@ PYTHONPATH=. python src/optimize_cli.py \
 
 | 维度 | 做多 | 做空 |
 |------|------|------|
-| **触发信号** | PSAR 上破前 K 线最高价 | MACD 柱状图下穿零轴 |
+| **触发信号** | PSAR 上破前 K 线最高价 | PSAR 看跌翻转（从下穿上价格） |
 | **入场方式** | 信号 K 线最高价上方挂 Buy Stop（下一根 K 线起有效，5 根过期） | 下一根 K 线开盘市价执行 |
 | **初始止损** | ATR(14) × `atr.sl_multiplier` | ATR(14) × `atr.sl_multiplier` |
 | **止盈** | ATR(50) × `atr.tp_multiplier` | ATR(50) × `atr.tp_multiplier` |
-| **移动止损** | ATR(14) × `atr.long_trail_multiplier`（动态） | 固定点数（`risk.short_fixed_trail_points`） |
+| **移动止损** | ATR(14) × `atr.long_trail_multiplier`（动态） | 固定点数（`risk.short_fixed_trail_points`，非对称） |
 
 ### 设计依据
 
@@ -334,14 +334,17 @@ EA/
 | 最大回撤 | 16.04% |
 | 夏普比率 | 0.94 |
 
-### 穷举搜索最优参数（2010–2023 优化，2024–2025 验证）
+### 穷举搜索最优参数
 
-| 候选 | IS Fitness | OOS Sharpe | OOS Return | Win% | MaxDD |
-|------|-----------|------------|------------|------|-------|
-| C04（首选） | 3.84 | **3.45** | +64.8% | 58.6% | 4.5% |
-| C02（备选） | 4.33 | 2.66 | +66.7% | 41.9% | 8.7% |
+> ⚠️ **策略已升级**：以下结果为旧版（MACD 做空）策略。当前 PSAR 对称双驱版本需重新优化。
+> 重新寻参命令见 §3 穷举搜索。
 
-输出位置：`output_exhaustive/live_candidates/candidate_NN.yaml`，可直接用于 `--config`。
+| 候选 | IS Fitness | OOS Sharpe | OOS Return | Win% | MaxDD | 策略版本 |
+|------|-----------|------------|------------|------|-------|----------|
+| C04（旧版首选） | 3.84 | **3.45** | +64.8% | 58.6% | 4.5% | MACD做空 |
+| C02（旧版备选） | 4.33 | 2.66 | +66.7% | 41.9% | 8.7% | MACD做空 |
+
+旧版结果归档于 `archive_old_results/`，新版寻参直接运行下方穷举命令。
 
 ---
 
@@ -367,7 +370,7 @@ python -m pytest tests/test_indicators.py::test_psar_returns_array -v
 
 - **纯 NumPy**：`indicators.py` 和 `strategy.py` 不使用 pandas
 - **参数从 config 读取**：禁止硬编码数值参数
-- **保持非对称设计**：做多和做空逻辑不应对称化
+- **PSAR 对称入场 + 移动止损非对称**：多空均以 PSAR 触发，但移动止损保持不同机制（多 ATR 动态、空固定点数）
 - **`from __future__ import annotations`**：每个模块开头
 - **中文文档字符串 + 英文代码**：模块/类注释用中文，标识符和注释用英文
 - **无未来函数**：信号生成只使用当前及历史数据
@@ -383,7 +386,7 @@ python -m pytest tests/test_indicators.py::test_psar_returns_array -v
 
 ## 10. 设计原则
 
-- **非对称设计是核心**：做多和做空使用不同触发条件、入场方式和移动止损，不可对称化
+- **PSAR 对称入场**：多空均使用 PSAR 触发，入口对称但移动止损保持非对称
 - **全参数可配置**：所有数值参数通过 YAML 暴露
 - **零框架依赖**：纯 Python + NumPy，不依赖 backtrader、zipline 等
 - **无未来函数**：信号生成与回测执行严格分离

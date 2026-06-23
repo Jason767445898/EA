@@ -84,11 +84,6 @@ def generate_signals(
     两种入场类型均使用第*i*根K线（信号K线）的ATR值计算止损/止盈，
     **而非**任何未来K线。
 
-    市场状态过滤（可选）:
-        若提供了*adx*数组，当 ``adx[i] > state_filter.adx_threshold``
-        **且** ``ATR/close% > state_filter.atr_pct_threshold`` 时，
-        跳过该K线的信号生成（过滤掉强趋势下的高波动行情）。
-
     参数:
         high:           最高价一维数组。
         low:            最低价一维数组（仅作为占位传递）。

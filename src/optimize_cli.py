@@ -439,6 +439,14 @@ def _run_exhaustive_pipeline(
         loaded = _load_checkpoint(checkpoint_sobol, fmt="csv")
         if loaded is not None:
             sobol_vectors = loaded
+            # CSV序列化导致params变成字符串，需解析回dict
+            import ast
+            for v in sobol_vectors:
+                if isinstance(v.get("params"), str):
+                    try:
+                        v["params"] = ast.literal_eval(v["params"])
+                    except (ValueError, SyntaxError):
+                        pass
             print(f"[穷举] Phase1 断点恢复: {len(sobol_vectors)} Sobol向量",
                   file=sys.stderr)
 

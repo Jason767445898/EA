@@ -1,7 +1,7 @@
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-06-22
-**Commit:** 2976040
+**Updated:** 2026-06-23
+**Commit:** pending
 **Branch:** main
 
 ## OVERVIEW
@@ -10,10 +10,9 @@ XAUUSD H1 量化回测系统 — 非对称双驱策略。Pure Python (NumPy + Pa
 ## STRUCTURE
 ```
 EA/
-├── src/           # Application code (11 modules, ~5k LOC)
+├── src/           # Application code (14 modules, ~7k LOC)
 ├── config/        # YAML strategy configs (default + live candidate variants)
-├── tests/         # pytest suite (10 files, ~5k LOC, 222 tests)
-├── docs/          # Strategy specs, optimization guide, audit report
+├── tests/         # pytest suite (12 files, ~6k LOC, 241 tests)
 ├── data/          # XAUUSD_H1_data.csv (125k rows, 2004–2026)
 ├── archive/       # Backup configs
 ├── media/         # Video + transcripts
@@ -25,7 +24,7 @@ EA/
 | Task | Location | Notes |
 |------|----------|-------|
 | Entry point (backtest) | `src/main.py` | CLI, argparse, full pipeline orchestration |
-| Entry point (optimize) | `src/optimize_cli.py` | Optuna/grid search CLI |
+| Entry point (optimize) | `src/optimize_cli.py` | Optuna/grid/exhaustive search CLI |
 | Configuration | `config/default.yaml` + `src/config.py` | Default values, YAML deep-merge, validation |
 | Strategy signals | `src/strategy.py` | Core: asymmetric long/short signals, trailing stops |
 | Backtest engine | `src/backtest.py` | Bar-by-bar simulation, pending orders, cost model |
@@ -33,8 +32,11 @@ EA/
 | Parameter optimization | `src/optimizer.py` | 13-param spec, grid + Optuna TPE, fitness functions |
 | Walk-Forward | `src/walk_forward.py` | WFE, param stability, DSR, rolling IS/OOS windows |
 | Reports | `src/reporting.py` | Trade CSV, equity CSV, equity curve PNG, summary report |
-| Strategy spec (authoritative) | `docs/strategy/非对称双驱黄金EA.md` | Overrides README summaries in case of conflict |
-| Optimization guide | `docs/optimization/参数优化全流程命令.md` | CLI recipes, anti-pitfall notes |
+| Exhaustive search | `src/exhaustive_search.py` | Sobol sequence coverage + multi-seed Optuna TPE |
+| Anti-overfitting filter | `src/anti_overfit.py` | 4-layer filter, diversity clustering, holdout validation |
+| Parallel backtest runner | `src/parallel_runner.py` | Batch backtest evaluator (multiprocessing) |
+| Strategy spec | README §5 | Asymmetric long/short design, entry/exit logic |
+| Optimization guide | README §3–4 | CLI recipes, anti-overfit methodology |
 
 ## CODE MAP
 | Symbol | Type | Location | Role |
@@ -51,6 +53,12 @@ EA/
 | `calc_psar() / calc_atr() / calc_macd()` | functions | `src/indicators.py` | Pure NumPy indicator calculations |
 | `compute_summary()` | function | `src/reporting.py` | Trade statistics aggregation |
 | `create_param_specs()` | function | `src/optimizer.py` | Returns 13-tiered ParamSpec list |
+| `generate_sobol_vectors()` | function | `src/exhaustive_search.py` | Sobol sequence parameter space coverage |
+| `run_multi_seed_optuna()` | function | `src/exhaustive_search.py` | Multi-seed TPE optimization orchestrator |
+| `apply_four_layer_filter()` | function | `src/anti_overfit.py` | Error→fitness→trades→top-N gate |
+| `select_diverse_candidates()` | function | `src/anti_overfit.py` | Ward clustering + greedy diversity selection |
+| `BatchBacktestRunner` | dataclass | `src/parallel_runner.py` | Multiprocessing batch evaluator |
+| `_evaluate_single()` | function | `src/parallel_runner.py` | Single param-set backtest worker (flattened output) |
 
 ## CONVENTIONS
 - **Pure NumPy in indicators/strategy**: No pandas DataFrames in `indicators.py` or `strategy.py`. Data is raw NumPy arrays.
@@ -87,7 +95,10 @@ PYTHONPATH=. python src/main.py --config config/default.yaml --data data/XAUUSD_
 # Run optimizer (recommended: Optuna + OOS target + auto WFA gating)
 PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2020-12-31 --validate-start 2021-01-01 --validate-end 2023-12-31 --algo optuna --trials 500 --jobs 4 --fitness oos_composite --wf-mode auto --output output_optimize_auto_wf_v1/
 
-# Run all tests (222 tests)
+# Run exhaustive search pipeline (6-phase: Sobol + Optuna + filter + cluster + holdout)
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv --algo exhaustive --start 2010-01-01 --end 2023-12-31 --sobol-samples 8192 --tpe-seeds 8 --trials 500 --candidates 8 --jobs 8 --output output_exhaustive_v1/
+
+# Run all tests (241 tests)
 python -m pytest tests/ -v
 
 # Run fast tests only (skip slow optimizer/WFA integration tests)
@@ -103,3 +114,7 @@ python -m pytest tests/test_strategy.py -v
 - `--wf-mode auto` with `--fitness oos_composite` is the recommended one-step optimization workflow. Two-command workflows (grid then optuna separately) may produce inconsistent OOS results.
 - `PYTHONPATH=.` is mandatory for all CLI commands. Without it, `src.` imports fail.
 - macOS: optimization runs auto-enable `caffeinate -di` to prevent sleep.
+- **Exhaustive search**: `--sobol-samples` should be a power of 2 for optimal Sobol sequence balance (8192, 16384). Use `--resume` for checkpoint recovery after interruption.
+- **Config keys are nested**: `atr.sl_multiplier` NOT flat `atr_sl_multiplier`. All YAML output uses `optimizer.apply_params()` to produce correct nested structure.
+- **`_evaluate_single()`**: Returns flat dict only (fitness, sharpe, etc.) — NOT the full `BacktestResult` object — to avoid RAM explosion from 93k-row equity curves in batch evaluation.
+- **GPU acceleration** (macOS): MLX is the only viable option (`pip install mlx`), but PSAR/EMA serial loops make `indicators.py` unsuitable for GPU. Use `--gpu` flag placeholder only; real acceleration comes from `parallel_runner.py` multiprocessing.

@@ -6,7 +6,7 @@
 
 非对称性（有意为之 — 请勿合并）:
   - **多头入场**:  PSAR上穿前一根K线高点 → 买入止损挂单
-  - **空头入场**: MACD柱状线下穿零轴 → 市价执行
+  - **空头入场**: PSAR从上穿高点的看跌翻转 → 市价执行
   - **多头移动止损**:  基于ATR（动态，适应波动率）
   - **空头移动止损**:  固定点数（静态，以美元计）
 
@@ -62,6 +62,7 @@ def generate_signals(
     atr_short: np.ndarray,
     atr_long: np.ndarray,
     config: dict,
+    adx: np.ndarray | None = None,
 ) -> list[Signal]:
     """通过扫描所有K线生成入场信号。
 
@@ -74,25 +75,31 @@ def generate_signals(
         若 ``risk.long_entry_price_mode`` 为 ``"sar"``，则使用
         ``psar[i] + buy_stop_offset_points × 0.01``。
 
-    空头入场（市价）:
-        当 **MACD柱状线下穿零轴** 时触发::
+     空头入场（市价）:
+        当 **PSAR看跌翻转（从下穿上价格）** 时触发::
 
-            histogram[i] < 0  AND  histogram[i-1] >= 0
+            psar[i] > high[i]  AND  psar[i-1] < high[i-1]
 
         入场价格 = ``close[i]``（作为下一根K线开盘价的代理）。
 
     两种入场类型均使用第*i*根K线（信号K线）的ATR值计算止损/止盈，
     **而非**任何未来K线。
 
+    市场状态过滤（可选）:
+        若提供了*adx*数组，当 ``adx[i] > state_filter.adx_threshold``
+        **且** ``ATR/close% > state_filter.atr_pct_threshold`` 时，
+        跳过该K线的信号生成（过滤掉强趋势下的高波动行情）。
+
     参数:
         high:           最高价一维数组。
         low:            最低价一维数组（仅作为占位传递）。
         close:          收盘价一维数组。
         psar:           抛物线SAR值一维数组。
-        macd_histogram: MACD柱状图值一维数组。
+        macd_histogram: MACD柱状图值一维数组（保留签名兼容性，空头不再使用）。
         atr_short:      短周期ATR值一维数组。
         atr_long:       长周期ATR值一维数组。
         config:         合并后的配置字典（参见 :mod:`src.config`）。
+        adx:            可选ADX值一维数组。若为None则不启用状态过滤。
 
     返回:
         按时间顺序（``bar_index``）排列的 :class:`Signal` 对象列表。
@@ -110,9 +117,18 @@ def generate_signals(
     # 从第2根K线开始遍历 — PSAR多头条件需要 ``high[i-2]``。
     for i in range(2, n):
         # ── 跳过任一所需指标为NaN的K线 ──────────────
-        if _any_nan(psar[i], psar[i - 1], macd_histogram[i],
-                    macd_histogram[i - 1], atr_short[i], atr_long[i]):
+        if _any_nan(psar[i], psar[i - 1], atr_short[i], atr_long[i]):
             continue
+
+        # ── 市场状态过滤（可选）: 高ADX + 高波动 ────
+        if adx is not None:
+            state_cfg = config.get("state_filter", {})
+            adx_thresh = state_cfg.get("adx_threshold", 0)
+            atr_pct_thresh = state_cfg.get("atr_pct_threshold", 0.0)
+            if adx_thresh > 0 and not np.isnan(adx[i]):
+                atr_pct = (atr_short[i] / close[i]) * 100.0
+                if adx[i] > adx_thresh and atr_pct > atr_pct_thresh:
+                    continue
 
         # ── 多头：PSAR上穿前一根K线高点 ───────────────
         if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
@@ -130,11 +146,100 @@ def generate_signals(
                 tp_price=tp_price,
             ))
 
-        # ── 空头：MACD柱状线下穿零轴 ──────────────────
-        if macd_histogram[i] < 0 and macd_histogram[i - 1] >= 0:
-            entry_price = close[i]  # 作为下一根K线开盘价的代理
-            sl_price = entry_price + atr_short[i] * sl_mult
-            tp_price = entry_price - atr_long[i] * tp_mult
+    # 生成空头信号 — PSAR看跌翻转检测（独立遍历）
+    short_signals = _generate_short_signals_psar(
+        high=high,
+        close=close,
+        psar=psar,
+        atr_short=atr_short,
+        atr_long=atr_long,
+        sl_mult=sl_mult,
+        tp_mult=tp_mult,
+    )
+    signals.extend(short_signals)
+    return signals
+
+
+# ---------------------------------------------------------------------------
+# 公共API — 趋势策略信号生成 (Path A2)
+# ---------------------------------------------------------------------------
+
+
+def generate_signals_trend(
+    high: np.ndarray,
+    low: np.ndarray,
+    close: np.ndarray,
+    psar: np.ndarray,
+    ema_fast: np.ndarray,
+    ema_slow: np.ndarray,
+    adx: np.ndarray,
+    config: dict,
+) -> list[Signal]:
+    """趋势跟踪策略信号生成。
+
+    用于趋势市（由 :func:`src.regime.detect_regime` 判定）:
+      - **多头**: EMA快线上穿EMA慢线 且 收盘价 > PSAR
+      - **空头**: EMA快线下穿EMA慢线 且 收盘价 < PSAR
+
+    两种入场类型均使用固定点数止损/止盈（来自 ``regime.sl_points``
+    和 ``regime.tp_points``），而非ATR。
+
+    参数:
+        high:     最高价一维数组。
+        low:      最低价一维数组（仅作为占位传递）。
+        close:    收盘价一维数组。
+        psar:     抛物线SAR值一维数组。
+        ema_fast: 快线EMA一维数组。
+        ema_slow: 慢线EMA一维数组。
+        adx:      ADX值一维数组。
+        config:   合并后的配置字典。
+
+    返回:
+        按时间顺序（``bar_index``）排列的 :class:`Signal` 对象列表。
+    """
+    regime_cfg = config["regime"]
+    sl_points = regime_cfg["sl_points"]
+    tp_points = regime_cfg["tp_points"]
+    sl_dollar = sl_points * 0.01
+    tp_dollar = tp_points * 0.01
+    offset_pts = config["risk"]["buy_stop_offset_points"]
+    offset_dollar = offset_pts * 0.01
+    adx_min = regime_cfg["adx_min"]
+
+    n = len(high)
+    signals: list[Signal] = []
+
+    for i in range(2, n):
+        if _any_nan(psar[i], ema_fast[i], ema_fast[i - 1],
+                    ema_slow[i], ema_slow[i - 1], adx[i]):
+            continue
+        if adx[i] < adx_min:
+            continue
+
+        # ── 多头: EMA9上穿EMA21 且 close > PSAR ────
+        if (ema_fast[i] > ema_slow[i]
+                and ema_fast[i - 1] <= ema_slow[i - 1]
+                and close[i] > psar[i]):
+            entry_price = high[i] + offset_dollar
+            sl_price = entry_price - sl_dollar
+            tp_price = entry_price + tp_dollar
+
+            signals.append(Signal(
+                type="long",
+                bar_index=i,
+                entry_type="buy_stop",
+                entry_price=entry_price,
+                sl_price=sl_price,
+                tp_price=tp_price,
+            ))
+
+        # ── 空头: EMA9下穿EMA21 且 close < PSAR ────
+        if (ema_fast[i] < ema_slow[i]
+                and ema_fast[i - 1] >= ema_slow[i - 1]
+                and close[i] < psar[i]):
+            entry_price = close[i]
+            sl_price = entry_price + sl_dollar
+            tp_price = entry_price - tp_dollar
 
             signals.append(Signal(
                 type="short",
@@ -215,6 +320,60 @@ def calc_short_trailing_stop(
 # ---------------------------------------------------------------------------
 # 内部辅助函数
 # ---------------------------------------------------------------------------
+
+
+def _generate_short_signals_psar(
+    high: np.ndarray,
+    close: np.ndarray,
+    psar: np.ndarray,
+    atr_short: np.ndarray,
+    atr_long: np.ndarray,
+    sl_mult: float,
+    tp_mult: float,
+) -> list[Signal]:
+    """为PSAR看跌翻转生成空头信号。
+
+    检测条件::
+
+        psar[i] > high[i]  AND  psar[i-1] < high[i-1]
+
+    PSAR从低于K线高点翻转到高于K线高点（看跌翻转），
+    发出市价空头入场信号。
+
+    参数:
+        high:       最高价一维数组。
+        close:      收盘价一维数组。
+        psar:       抛物线SAR值一维数组。
+        atr_short:  短周期ATR值一维数组。
+        atr_long:   长周期ATR值一维数组。
+        sl_mult:    止损ATR乘数。
+        tp_mult:    止盈ATR乘数。
+
+    返回:
+        按时间顺序排列的空头 :class:`Signal` 对象列表。
+    """
+    n = len(high)
+    signals: list[Signal] = []
+
+    for i in range(1, n):
+        if _any_nan(psar[i], psar[i - 1], atr_short[i], atr_long[i]):
+            continue
+
+        if psar[i] > high[i] and psar[i - 1] < high[i - 1]:
+            entry_price = close[i]
+            sl_price = entry_price + atr_short[i] * sl_mult
+            tp_price = entry_price - atr_long[i] * tp_mult
+
+            signals.append(Signal(
+                type="short",
+                bar_index=i,
+                entry_type="market",
+                entry_price=entry_price,
+                sl_price=sl_price,
+                tp_price=tp_price,
+            ))
+
+    return signals
 
 
 def _any_nan(*values: float) -> bool:

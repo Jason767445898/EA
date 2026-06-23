@@ -137,8 +137,9 @@ class TestLongSignalPsarCrossAboveHigh:
         signals = generate_signals(high, low, close, psar, macd_hist,
                                    atr_short, atr_long, cfg)
 
-        assert len(signals) == 1, f"Expected 1 signal, got {len(signals)}"
-        s = signals[0]
+        long_signals = [s for s in signals if s.type == "long"]
+        assert len(long_signals) == 1, f"Expected 1 long signal, got {len(long_signals)}"
+        s = long_signals[0]
         assert s.type == "long"
         assert s.bar_index == 4
         assert s.entry_type == "buy_stop"
@@ -260,22 +261,26 @@ class TestLongSignalPsarCrossAboveHigh:
 # 空头入场信号测试
 # ═══════════════════════════════════════════════════════════════════════════
 
-class TestShortSignalMacdHistogramCrossBelowZero:
-    """空头入场：MACD柱状图下穿零轴。"""
+class TestShortSignalPsarBearishFlip:
+    """空头入场：PSAR看跌翻转（从下穿上价格）。"""
 
-    def test_short_signal_histogram_cross_below_zero(self) -> None:
-        """第i-1根K线的柱状图>=0且第i根K线<0→在第i根K线产生一个空头市价单信号。"""
+    def test_short_signal_psar_bearish_flip(self) -> None:
+        """PSAR从低于高点翻转到高于高点→产生一个空头市价单信号。"""
         cfg = _make_cfg()
         n = 10
-        bars = _fake_bars(n, base=100.0)
-        high, low, close = bars["high"], bars["low"], bars["close"]
 
-        # 柱状图：正值然后第5根K线下穿零轴
-        macd_hist = np.array([0.5, 0.3, 0.1, 0.05, 0.01, -0.1,
-                              -0.3, -0.5, -0.4, -0.6], dtype=np.float64)
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0, 108.0, 109.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
 
-        # PSAR保持低位（不会触发多头）
-        psar = np.full(n, 50.0, dtype=np.float64)
+        # PSAR在第5根K线看跌翻转:
+        # psar[4]=101.0 < high[4]=104 ✓
+        # psar[5]=105.5 > high[5]=105 ✓ → 翻转！
+        psar = np.array([np.nan, np.nan, 95.0, 96.0, 101.0, 105.5,
+                         107.0, 108.0, 109.0, 110.0], dtype=np.float64)
+
+        macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
 
@@ -290,16 +295,16 @@ class TestShortSignalMacdHistogramCrossBelowZero:
         assert s.bar_index == 5
         assert s.entry_type == "market"
 
-    def test_short_no_signal_histogram_stays_positive(self) -> None:
-        """柱状图始终>=0→不产生空头信号。"""
+    def test_short_no_signal_psar_stays_below_high(self) -> None:
+        """PSAR始终低于K线高点→不产生空头信号。"""
         cfg = _make_cfg()
         n = 10
         bars = _fake_bars(n, base=100.0)
         high, low, close = bars["high"], bars["low"], bars["close"]
 
-        macd_hist = np.array([0.5, 0.4, 0.3, 0.2, 0.1, 0.05,
-                              0.01, 0.0, 0.02, 0.01], dtype=np.float64)
+        # PSAR始终低于所有K线高点 — 无看跌翻转
         psar = np.full(n, 50.0, dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
 
@@ -308,18 +313,23 @@ class TestShortSignalMacdHistogramCrossBelowZero:
         short_signals = [s for s in signals if s.type == "short"]
         assert len(short_signals) == 0
 
-    def test_short_no_signal_histogram_stays_negative(self) -> None:
-        """柱状图已连续多根K线为负→只有首次穿越有效；
-        首次穿越后不再产生新信号。"""
+    def test_short_no_signal_psar_already_above(self) -> None:
+        """PSAR已经位于高点上方→只有首次翻转有效；
+        首次翻转后不再产生新信号。"""
         cfg = _make_cfg()
         n = 10
-        bars = _fake_bars(n, base=100.0)
-        high, low, close = bars["high"], bars["low"], bars["close"]
 
-        # 在第3根K线下穿零轴，之后保持负值
-        macd_hist = np.array([0.5, 0.1, 0.0, -0.2, -0.4,
-                              -0.3, -0.5, -0.2, -0.1, -0.3], dtype=np.float64)
-        psar = np.full(n, 50.0, dtype=np.float64)
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0, 108.0, 109.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+
+        # 在第3根K线翻转（psar[3]>high[3], psar[2]<high[2]），
+        # 之后psar保持在上方 — 不再产生新信号
+        psar = np.array([np.nan, np.nan, 100.0, 104.0, 106.0,
+                         107.0, 108.0, 109.0, 110.0, 111.0], dtype=np.float64)
+
+        macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
 
@@ -335,12 +345,16 @@ class TestShortSignalMacdHistogramCrossBelowZero:
         """空头信号的entry_type必须为'market'（非挂单）。"""
         cfg = _make_cfg()
         n = 8
-        bars = _fake_bars(n, base=100.0)
-        high, low, close = bars["high"], bars["low"], bars["close"]
 
-        macd_hist = np.array([0.3, 0.2, 0.1, -0.1, -0.2,
-                              -0.1, -0.3, -0.4], dtype=np.float64)
-        psar = np.full(n, 50.0, dtype=np.float64)
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+
+        # PSAR在第3根K线看跌翻转: psar[3]=103.5 > high[3]=103, psar[2]=100 < high[2]=102
+        psar = np.array([np.nan, np.nan, 100.0, 103.5, 105.0,
+                         106.0, 107.0, 108.0], dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
 
@@ -392,12 +406,16 @@ class TestStopLossTakeProfit:
         """空头止损 = 入场价 + (短期ATR × sl_multiplier)。"""
         cfg = _make_cfg(atr={"sl_multiplier": 1.5})
         n = 10
-        bars = _fake_bars(n, base=100.0)
-        high, low, close = bars["high"], bars["low"], bars["close"]
 
-        macd_hist = np.array([0.5, 0.2, 0.0, -0.1, -0.3,
-                              -0.2, -0.5, -0.4, -0.3, -0.6], dtype=np.float64)
-        psar = np.full(n, 50.0, dtype=np.float64)
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0, 108.0, 109.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+
+        # PSAR在第3根K线看跌翻转: psar[3]=103.5 > high[3]=103, psar[2]=100 < high[2]=102
+        psar = np.array([95.0, 96.0, 100.0, 103.5, 105.0,
+                         106.0, 107.0, 108.0, 109.0, 110.0], dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.array([np.nan, np.nan, 1.0, 2.0, 2.5,
                               3.0, 2.0, 3.5, 2.0, 1.5], dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
@@ -444,12 +462,16 @@ class TestStopLossTakeProfit:
         """空头止盈 = 入场价 - (长期ATR × tp_multiplier)。"""
         cfg = _make_cfg(atr={"tp_multiplier": 2.5})
         n = 10
-        bars = _fake_bars(n, base=100.0)
-        high, low, close = bars["high"], bars["low"], bars["close"]
 
-        macd_hist = np.array([0.3, 0.1, 0.0, -0.2, -0.4,
-                              -0.3, -0.5, -0.2, -0.1, -0.3], dtype=np.float64)
-        psar = np.full(n, 50.0, dtype=np.float64)
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0, 108.0, 109.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+
+        # PSAR在第3根K线看跌翻转: psar[3]=103.5 > high[3]=103, psar[2]=100 < high[2]=102
+        psar = np.array([95.0, 96.0, 100.0, 103.5, 105.0,
+                         106.0, 107.0, 108.0, 109.0, 110.0], dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.array([np.nan, np.nan, 3.0, 4.0, 5.0,
                              6.0, 5.0, 4.0, 3.0, 2.0], dtype=np.float64)
@@ -706,12 +728,16 @@ class TestAsymmetryPreserved:
         """空头入场始终为市价执行。"""
         cfg = _make_cfg()
         n = 10
-        bars = _fake_bars(n, base=100.0)
-        high, low, close = bars["high"], bars["low"], bars["close"]
 
-        macd_hist = np.array([0.3, 0.1, -0.1, -0.3, -0.2,
-                              -0.1, -0.4, -0.3, -0.2, -0.5], dtype=np.float64)
-        psar = np.full(n, 50.0, dtype=np.float64)
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0, 108.0, 109.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+
+        # PSAR在第3根K线看跌翻转: psar[3]=103.5 > high[3]=103, psar[2]=100 < high[2]=102
+        psar = np.array([95.0, 96.0, 100.0, 103.5, 105.0,
+                         106.0, 107.0, 108.0, 109.0, 110.0], dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
 
@@ -824,12 +850,15 @@ class TestConfigDriven:
         cfg_wide = _make_cfg(atr={"tp_multiplier": 5.0})
 
         n = 8
-        bars = _fake_bars(n, base=100.0)
-        high, low, close = bars["high"], bars["low"], bars["close"]
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
 
-        macd_hist = np.array([0.5, 0.1, -0.1, -0.3, -0.2,
-                              -0.1, -0.4, -0.5], dtype=np.float64)
-        psar = np.full(n, 50.0, dtype=np.float64)
+        # PSAR在第3根K线看跌翻转: psar[3]=103.5 > high[3]=103, psar[2]=100 < high[2]=102
+        psar = np.array([95.0, 96.0, 100.0, 103.5, 105.0,
+                         106.0, 107.0, 108.0], dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
         atr_short = np.full(n, 2.0, dtype=np.float64)
         atr_long = np.full(n, 5.0, dtype=np.float64)
 

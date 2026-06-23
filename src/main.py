@@ -26,8 +26,8 @@ from datetime import datetime
 
 from src.config import load_config
 from src.data_loader import load_csv, filter_dates
-from src.indicators import calc_psar, calc_atr, calc_macd
-from src.strategy import generate_signals
+from src.indicators import calc_psar, calc_atr, calc_ema, calc_macd, calc_adx
+from src.strategy import generate_signals, generate_signals_trend
 from src.backtest import run_backtest
 from src.reporting import (
     compute_summary,
@@ -156,19 +156,56 @@ def main(argv: list[str] | None = None) -> int:
         config["macd"]["signal"],
     )
 
+    # ── 3b. 计算ADX（状态过滤 + 行情判定共用） ────────────────────
+    state_cfg = config.get("state_filter", {})
+    regime_cfg = config.get("regime", {})
+    need_adx = (
+        state_cfg.get("adx_threshold", 0) > 0
+        or regime_cfg.get("enabled", False)
+    )
+    if need_adx:
+        adx = calc_adx(
+            data["high"],
+            data["low"],
+            data["close"],
+            state_cfg.get("adx_period", 14),
+        )
+    else:
+        adx = None
+
     # ── 4. 生成信号 ───────────────────────────────────────────────
     print("[主程序] 正在生成信号...", file=sys.stderr)
 
-    signals = generate_signals(
-        data["high"],
-        data["low"],
-        data["close"],
-        psar,
-        histogram,
-        atr_short,
-        atr_long,
-        config,
-    )
+    if regime_cfg.get("enabled", False):
+        from src.regime import detect_regime
+        ema_trend_fast = calc_ema(
+            data["close"], config["regime"]["ema_fast"]
+        )
+        ema_trend_slow = calc_ema(
+            data["close"], config["regime"]["ema_slow"]
+        )
+        signals = generate_signals_trend(
+            data["high"],
+            data["low"],
+            data["close"],
+            psar,
+            ema_trend_fast,
+            ema_trend_slow,
+            adx,
+            config,
+        )
+    else:
+        signals = generate_signals(
+            data["high"],
+            data["low"],
+            data["close"],
+            psar,
+            histogram,
+            atr_short,
+            atr_long,
+            config,
+            adx=adx,
+        )
     print(f"[主程序] 已生成 {len(signals)} 个信号 "
           f"({sum(1 for s in signals if s.type == 'long')} 多头, "
           f"{sum(1 for s in signals if s.type == 'short')} 空头)",

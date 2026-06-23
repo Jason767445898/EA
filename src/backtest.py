@@ -250,18 +250,28 @@ def run_backtest(
     data: dict[str, np.ndarray],
     signals: list[Signal],
     config: dict,
+    signals_trend: list[Signal] | None = None,
+    regime: np.ndarray | None = None,
 ) -> BacktestResult:
     """逐K线回测引擎。
 
     使用规定的顺序处理*data*中的每一根K线（参见模块文档字符串）。
     信号在变为可执行时被消耗。
 
+    若提供*regime*和*signals_trend*（Path A2: 双策略状态切换）:
+      - regime[i] == 0（趋势市）→ 消耗 *signals_trend*
+      - regime[i] == 1（震荡市）→ 消耗 *signals*
+
     参数:
-        data:    字典，包含键 ``'date'``、``'open'``、``'high'``、
-                 ``'low'``、``'close'``，以及可选的 ``'atr_short'``
-                 （仅多头移动止损更新时需要）。
-        signals: 来自 :func:`src.strategy.generate_signals` 的预生成的 :class:`Signal` 对象列表。
-        config:  合并后的配置字典（参见 :mod:`src.config`）。
+        data:          字典，包含键 ``'date'``、``'open'``、``'high'``、
+                       ``'low'``、``'close'``，以及可选的 ``'atr_short'``
+                       （仅多头移动止损更新时需要）。
+        signals:       来自 :func:`src.strategy.generate_signals` 的预生成的 :class:`Signal` 对象列表。
+        config:        合并后的配置字典（参见 :mod:`src.config`）。
+        signals_trend: 来自 :func:`src.strategy.generate_signals_trend` 的趋势策略信号
+                       （可选；仅限状态切换模式）。
+        regime:        来自 :func:`src.regime.detect_regime` 的每根K线市场状态
+                       （可选；0=趋势市, 1=震荡市）。
 
     返回:
         包含所有交易、权益曲线和最终余额的 :class:`BacktestResult`。
@@ -287,6 +297,10 @@ def run_backtest(
     equity_curve: list[dict] = []
 
     sig_map = _index_signals(signals)
+    sig_map_trend: dict[int, list[Signal]] = {}
+    regime_active = regime is not None and signals_trend is not None
+    if regime_active:
+        sig_map_trend = _index_signals(signals_trend)
 
     # ── 嵌套辅助函数（仅捕获回测可变状态） ────────────────────────
 
@@ -418,8 +432,13 @@ def run_backtest(
         # 刷新别名 — 仓位可能在(d)中已平仓
         _pos = position
 
-        # (e) 处理当前K线的新信号
-        for sig in sig_map.get(i, []):
+        # (e) 处理当前K线的新信号（若regime启用则按市场状态分发）
+        bar_regime = int(regime[i]) if regime_active else 1
+        bar_sigs = (
+            sig_map_trend.get(i, []) if bar_regime == 0
+            else sig_map.get(i, [])
+        )
+        for sig in bar_sigs:
             if position is not None:
                 break  # 一次仅持有一个仓位
             execution_bar = i + 1

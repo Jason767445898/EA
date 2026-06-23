@@ -6,6 +6,7 @@
   calc_atr  — 平均真实波幅（Wilder平滑法）
   calc_psar — 抛物线SAR
   calc_macd — MACD（指数平滑异同移动平均线）
+  calc_adx  — 平均趋向指数（Wilder平滑法）
 
 所有函数接受并返回numpy数组。无pandas依赖。
 """
@@ -279,3 +280,98 @@ def calc_macd(
     histogram = macd_line - signal_line
 
     return macd_line, signal_line, histogram
+
+
+# =============================================================================
+# ADX — 平均趋向指数（Wilder平滑法）
+# =============================================================================
+
+def calc_adx(
+    high: np.ndarray,
+    low: np.ndarray,
+    close: np.ndarray,
+    period: int = 14,
+) -> np.ndarray:
+    """
+    平均趋向指数 — Wilder平滑法。
+
+    计算步骤:
+        1. 真实波幅 TR = max(H-L, |H-prevC|, |L-prevC|)
+        2. 方向运动 +DM, -DM (Wilder定义)
+        3. Wilder平滑 TR, +DM, -DM
+        4. +DI = 100 × 平滑+DM / 平滑TR
+        5. -DI = 100 × 平滑-DM / 平滑TR
+        6. DX = 100 × |+DI - -DI| / (+DI + -DI)
+        7. ADX = Wilder平滑的DX
+
+    前 ``2*period - 1`` 根K线为 **NaN**（双重Wilder预热期）。
+
+    参数:
+        high:   最高价一维数组。
+        low:    最低价一维数组。
+        close:  收盘价一维数组。
+        period: ADX回溯周期（默认14）。
+
+    返回:
+        与输入等长的一维数组。前 ``2*period - 1`` 个值为NaN。
+    """
+    high = np.asarray(high, dtype=np.float64)
+    low = np.asarray(low, dtype=np.float64)
+    close = np.asarray(close, dtype=np.float64)
+    n = len(high)
+
+    result = np.full(n, np.nan, dtype=np.float64)
+    if n < 2 * period:
+        return result
+
+    # ── 步骤1: 真实波幅 TR ──────────────────────
+    prev_close = close[:-1]
+    tr = np.maximum(
+        high[1:] - low[1:],
+        np.maximum(
+            np.abs(high[1:] - prev_close),
+            np.abs(low[1:] - prev_close),
+        ),
+    )
+
+    # ── 步骤2: 方向运动 +DM, -DM (Wilder) ──────
+    up_move = high[1:] - high[:-1]
+    down_move = low[:-1] - low[1:]
+
+    plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+    minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+
+    # ── 步骤3: Wilder平滑 TR, +DM, -DM ─────────
+    atr = np.full(n, np.nan, dtype=np.float64)
+    smoothed_pdm = np.full(n, np.nan, dtype=np.float64)
+    smoothed_mdm = np.full(n, np.nan, dtype=np.float64)
+
+    # 首个平滑值 = 前 period 个值的简单平均
+    atr[period] = np.mean(tr[:period])
+    smoothed_pdm[period] = np.mean(plus_dm[:period])
+    smoothed_mdm[period] = np.mean(minus_dm[:period])
+
+    for i in range(period + 1, n):
+        idx = i - 1  # tr/plus_dm/minus_dm index for bar i
+        atr[i] = (atr[i - 1] * (period - 1) + tr[idx]) / period
+        smoothed_pdm[i] = (smoothed_pdm[i - 1] * (period - 1) + plus_dm[idx]) / period
+        smoothed_mdm[i] = (smoothed_mdm[i - 1] * (period - 1) + minus_dm[idx]) / period
+
+    # ── 步骤4-5: +DI, -DI ────────────────────────
+    plus_di = np.where(atr > 0, smoothed_pdm / atr * 100.0, 0.0)
+    minus_di = np.where(atr > 0, smoothed_mdm / atr * 100.0, 0.0)
+
+    # ── 步骤6: DX ───────────────────────────────
+    di_sum = plus_di + minus_di
+    dx = np.where(di_sum > 0, np.abs(plus_di - minus_di) / di_sum * 100.0, 0.0)
+
+    # ── 步骤7: ADX = Wilder平滑的DX ─────────────
+    # 首个ADX位于 2*period - 1（需要 period 个DX值）
+    first_adx = 2 * period - 1
+    if first_adx < n:
+        result[first_adx] = np.mean(dx[period:2 * period])
+
+    for i in range(first_adx + 1, n):
+        result[i] = (result[i - 1] * (period - 1) + dx[i]) / period
+
+    return result

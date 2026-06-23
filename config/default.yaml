@@ -42,6 +42,17 @@ execution:
   long_swap_per_lot_per_day: -30.0 # Overnight swap per 1.0 lot per 24h for long positions
   short_swap_per_lot_per_day: -10.0 # Overnight swap per 1.0 lot per 24h for short positions
 
+# Dual-strategy regime switching.
+# When enabled, routes bars where ADX > adx_min to trend-following strategy
+# and bars where ADX <= adx_min to the original asymmetric strategy.
+regime:
+  enabled: false # Master switch for regime-based strategy switching
+  ema_fast: 9 # Fast EMA period for trend signals
+  ema_slow: 21 # Slow EMA period for trend signals
+  adx_min: 25 # ADX threshold: above = trending (trend strategy), below = ranging (original)
+  sl_points: 200 # Fixed stop-loss distance for trend signals (in points)
+  tp_points: 400 # Fixed take-profit distance for trend signals (in points)
+
 # Important financial news filter.
 # Weekday follows Python convention: Monday=0 ... Friday=4 ... Sunday=6.
 # Times use the broker/data timestamp timezone.
@@ -52,3 +63,12 @@ news_filter:
       weekday: 4
       start: "20:00"
       end: "22:00"
+
+# Market state filter — skip trading in unfavorable regimes
+# When ADX > adx_threshold AND ATR/close% > atr_pct_threshold, signals are skipped.
+# Filter only activates when ADX array is passed to generate_signals()
+# (i.e., when explicitly enabled by the caller, e.g. main.py with --state-filter).
+state_filter:
+  adx_period: 14 # ADX calculation period
+  adx_threshold: 25 # Skip signals when ADX exceeds this (strong trend)
+  atr_pct_threshold: 1.5 # Skip signals when ATR/close% exceeds this (high volatility)

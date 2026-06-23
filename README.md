@@ -111,7 +111,7 @@ PYTHONPATH=. python src/optimize_cli.py \
   --trials 500 \
   --candidates 8 \
   --jobs 8 \
-  --output output_exhaustive/
+  --output exhaustive_v1/
 ```
 
 **6 阶段流水线**：

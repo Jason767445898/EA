@@ -132,8 +132,6 @@ def _evaluate_single(
 
         return {
             "params": params,
-            "result": result,
-            "summary": summary,
             "fitness": fitness,
             "sharpe": summary.get("sharpe_ratio", 0.0),
             "return_pct": summary.get("total_return_pct", 0.0),

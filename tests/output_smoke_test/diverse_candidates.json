@@ -1,0 +1,71 @@
+[
+  {
+    "params": {
+      "atr.sl_multiplier": 2.1,
+      "atr.tp_multiplier": 4.5,
+      "psar.step": 0.03,
+      "psar.maximum": 0.3,
+      "risk.short_fixed_trail_points": 126.0,
+      "atr.short_period": 19.0,
+      "atr.long_period": 39.0,
+      "macd.fast": 14.0,
+      "macd.slow": 22.0,
+      "macd.signal": 5.0,
+      "atr.long_trail_multiplier": 1.6,
+      "risk.buy_stop_offset_points": 16.0,
+      "risk.pending_order_expiry_bars": 5.0
+    },
+    "fitness": 1.6889689181854384,
+    "sharpe": 1.112764919277211,
+    "return_pct": 49.61030000000001,
+    "trades": 868,
+    "profit_factor": 1.1530090443601402,
+    "win_rate": 0.3640552995391705
+  },
+  {
+    "params": {
+      "atr.sl_multiplier": 2.7,
+      "atr.tp_multiplier": 3.0,
+      "psar.step": 0.02,
+      "psar.maximum": 0.3,
+      "risk.short_fixed_trail_points": 320.0,
+      "atr.short_period": 20.0,
+      "atr.long_period": 67.0,
+      "macd.fast": 7.0,
+      "macd.slow": 19.0,
+      "macd.signal": 7.0,
+      "atr.long_trail_multiplier": 2.3,
+      "risk.buy_stop_offset_points": 75.0,
+      "risk.pending_order_expiry_bars": 12.0
+    },
+    "fitness": 1.6811343325486265,
+    "sharpe": 1.1335893682659375,
+    "return_pct": 38.7848,
+    "trades": 832,
+    "profit_factor": 1.1376552836916802,
+    "win_rate": 0.3737980769230769
+  },
+  {
+    "params": {
+      "atr.sl_multiplier": 2.1,
+      "atr.tp_multiplier": 1.5,
+      "psar.step": 0.05,
+      "psar.maximum": 0.1,
+      "risk.short_fixed_trail_points": 470.0,
+      "atr.short_period": 22.0,
+      "atr.long_period": 87.0,
+      "macd.fast": 16.0,
+      "macd.slow": 36.0,
+      "macd.signal": 15.0,
+      "atr.long_trail_multiplier": 1.9,
+      "risk.buy_stop_offset_points": 78.0,
+      "risk.pending_order_expiry_bars": 17.0
+    },
+    "fitness": 1.400302759772065,
+    "sharpe": 0.9208078876231376,
+    "return_pct": 38.19799999999999,
+    "trades": 708,
+    "profit_factor": 1.1327403658784465,
+    "win_rate": 0.5918079096045198
+  }
+]

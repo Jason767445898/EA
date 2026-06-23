@@ -57,14 +57,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "long_swap_per_lot_per_day": -30.0,
         "short_swap_per_lot_per_day": -10.0,
     },
-    "regime": {
-        "enabled": False,
-        "ema_fast": 9,
-        "ema_slow": 21,
-        "adx_min": 25,
-        "sl_points": 200,
-        "tp_points": 400,
-    },
     "news_filter": {
         "enabled": True,
         "avoid_windows": [
@@ -75,11 +67,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
                 "end": "22:00",
             },
         ],
-    },
-    "state_filter": {
-        "adx_period": 14,
-        "adx_threshold": 25,
-        "atr_pct_threshold": 1.5,
     },
 }
 
@@ -210,18 +197,6 @@ def _validate_config(config: dict) -> None:
     for key in ("long_swap_per_lot_per_day", "short_swap_per_lot_per_day"):
         if not isinstance(execution.get(key, 0), (int, float)):
             _fail(f"execution.{key}", f"必须是数字，实际为 {type(execution.get(key)).__name__}")
-
-    # ------------------------------------------------------------------
-    # Regime验证
-    # ------------------------------------------------------------------
-    regime = config.get("regime", {})
-    _must_be_bool(regime.get("enabled", False), "regime.enabled")
-    for int_key in ("ema_fast", "ema_slow"):
-        _must_be_positive(regime.get(int_key, 0), f"regime.{int_key}")
-        _must_be_int(regime.get(int_key, 0), f"regime.{int_key}")
-    _must_be_positive(regime.get("adx_min", 0), "regime.adx_min")
-    _must_be_positive(regime.get("sl_points", 0), "regime.sl_points")
-    _must_be_positive(regime.get("tp_points", 0), "regime.tp_points")
 
     # ------------------------------------------------------------------
     # 重要数据过滤验证

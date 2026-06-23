@@ -62,7 +62,6 @@ def generate_signals(
     atr_short: np.ndarray,
     atr_long: np.ndarray,
     config: dict,
-    adx: np.ndarray | None = None,
 ) -> list[Signal]:
     """通过扫描所有K线生成入场信号。
 
@@ -98,8 +97,7 @@ def generate_signals(
         macd_histogram: MACD柱状图值一维数组（保留签名兼容性，空头不再使用）。
         atr_short:      短周期ATR值一维数组。
         atr_long:       长周期ATR值一维数组。
-        config:         合并后的配置字典（参见 :mod:`src.config`）。
-        adx:            可选ADX值一维数组。若为None则不启用状态过滤。
+         config:         合并后的配置字典（参见 :mod:`src.config`）。
 
     返回:
         按时间顺序（``bar_index``）排列的 :class:`Signal` 对象列表。
@@ -119,16 +117,6 @@ def generate_signals(
         # ── 跳过任一所需指标为NaN的K线 ──────────────
         if _any_nan(psar[i], psar[i - 1], atr_short[i], atr_long[i]):
             continue
-
-        # ── 市场状态过滤（可选）: 高ADX + 高波动 ────
-        if adx is not None:
-            state_cfg = config.get("state_filter", {})
-            adx_thresh = state_cfg.get("adx_threshold", 0)
-            atr_pct_thresh = state_cfg.get("atr_pct_threshold", 0.0)
-            if adx_thresh > 0 and not np.isnan(adx[i]):
-                atr_pct = (atr_short[i] / close[i]) * 100.0
-                if adx[i] > adx_thresh and atr_pct > atr_pct_thresh:
-                    continue
 
         # ── 多头：PSAR上穿前一根K线高点 ───────────────
         if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
@@ -157,99 +145,6 @@ def generate_signals(
         tp_mult=tp_mult,
     )
     signals.extend(short_signals)
-    return signals
-
-
-# ---------------------------------------------------------------------------
-# 公共API — 趋势策略信号生成 (Path A2)
-# ---------------------------------------------------------------------------
-
-
-def generate_signals_trend(
-    high: np.ndarray,
-    low: np.ndarray,
-    close: np.ndarray,
-    psar: np.ndarray,
-    ema_fast: np.ndarray,
-    ema_slow: np.ndarray,
-    adx: np.ndarray,
-    config: dict,
-) -> list[Signal]:
-    """趋势跟踪策略信号生成。
-
-    用于趋势市（由 :func:`src.regime.detect_regime` 判定）:
-      - **多头**: EMA快线上穿EMA慢线 且 收盘价 > PSAR
-      - **空头**: EMA快线下穿EMA慢线 且 收盘价 < PSAR
-
-    两种入场类型均使用固定点数止损/止盈（来自 ``regime.sl_points``
-    和 ``regime.tp_points``），而非ATR。
-
-    参数:
-        high:     最高价一维数组。
-        low:      最低价一维数组（仅作为占位传递）。
-        close:    收盘价一维数组。
-        psar:     抛物线SAR值一维数组。
-        ema_fast: 快线EMA一维数组。
-        ema_slow: 慢线EMA一维数组。
-        adx:      ADX值一维数组。
-        config:   合并后的配置字典。
-
-    返回:
-        按时间顺序（``bar_index``）排列的 :class:`Signal` 对象列表。
-    """
-    regime_cfg = config["regime"]
-    sl_points = regime_cfg["sl_points"]
-    tp_points = regime_cfg["tp_points"]
-    sl_dollar = sl_points * 0.01
-    tp_dollar = tp_points * 0.01
-    offset_pts = config["risk"]["buy_stop_offset_points"]
-    offset_dollar = offset_pts * 0.01
-    adx_min = regime_cfg["adx_min"]
-
-    n = len(high)
-    signals: list[Signal] = []
-
-    for i in range(2, n):
-        if _any_nan(psar[i], ema_fast[i], ema_fast[i - 1],
-                    ema_slow[i], ema_slow[i - 1], adx[i]):
-            continue
-        if adx[i] < adx_min:
-            continue
-
-        # ── 多头: EMA9上穿EMA21 且 close > PSAR ────
-        if (ema_fast[i] > ema_slow[i]
-                and ema_fast[i - 1] <= ema_slow[i - 1]
-                and close[i] > psar[i]):
-            entry_price = high[i] + offset_dollar
-            sl_price = entry_price - sl_dollar
-            tp_price = entry_price + tp_dollar
-
-            signals.append(Signal(
-                type="long",
-                bar_index=i,
-                entry_type="buy_stop",
-                entry_price=entry_price,
-                sl_price=sl_price,
-                tp_price=tp_price,
-            ))
-
-        # ── 空头: EMA9下穿EMA21 且 close < PSAR ────
-        if (ema_fast[i] < ema_slow[i]
-                and ema_fast[i - 1] >= ema_slow[i - 1]
-                and close[i] < psar[i]):
-            entry_price = close[i]
-            sl_price = entry_price + sl_dollar
-            tp_price = entry_price - tp_dollar
-
-            signals.append(Signal(
-                type="short",
-                bar_index=i,
-                entry_type="market",
-                entry_price=entry_price,
-                sl_price=sl_price,
-                tp_price=tp_price,
-            ))
-
     return signals
 
 

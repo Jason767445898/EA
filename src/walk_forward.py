@@ -114,6 +114,10 @@ class WalkForwardResult:
     param_stability_warning: bool = False
     dsr: float = 0.0
     dsr_pvalue: float = 1.0
+    psr: float = 0.0
+    oos_sharpe_ci_lower: float = 0.0
+    oos_sharpe_ci_upper: float = 0.0
+    sharpe_trend_slope: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -388,6 +392,9 @@ def run_walk_forward(
         n_trials=max(2, len(window_results) * max(1, wf_config.window_trials)),
     )
     stability, warn = compute_parameter_stability(window_results)
+    psr, _ = compute_psr(oos_sharpes, benchmark=0.0)
+    ci_lower, ci_upper = bootstrap_confidence_interval(oos_sharpes)
+    trend = compute_sharpe_trend(oos_sharpes)
 
     return WalkForwardResult(
         window_results=window_results,
@@ -399,6 +406,10 @@ def run_walk_forward(
         param_stability_warning=warn,
         dsr=dsr,
         dsr_pvalue=dsr_pval,
+        psr=psr,
+        oos_sharpe_ci_lower=ci_lower,
+        oos_sharpe_ci_upper=ci_upper,
+        sharpe_trend_slope=trend,
     )
 
 
@@ -573,6 +584,100 @@ def compute_dsr(
     return max(0.0, min(1.0, dsr)), max(0.0, min(1.0, pvalue))
 
 
+def compute_psr(
+    oos_sharpes: list[float],
+    benchmark: float = 0.0,
+) -> tuple[float, float]:
+    """计算概率夏普比率 (Probabilistic Sharpe Ratio)。
+
+    回答：**单个策略**的真实 Sharpe 超过 benchmark 的概率是多少？
+    与 DSR 不同，PSR 不假设在多个候选策略中挑选，适用于 WFA 单策略验证。
+
+    PSR = Φ((SR - benchmark) / std_err)
+
+    参数:
+        oos_sharpes: 各窗口 OOS Sharpe 列表。
+        benchmark:   基准 Sharpe（默认 0.0，即测试策略是否显著盈利）。
+
+    返回:
+        tuple[float, float]: (PSR值, 基准以下概率)。
+            PSR > 0.95 → 95% 置信度策略真实 Sharpe > benchmark。
+    """
+    if not oos_sharpes:
+        return 0.0, 1.0
+    n = len(oos_sharpes)
+    if n < 2:
+        return 0.5, 0.5
+    mean_sr = float(np.mean(oos_sharpes))
+    std_sr = float(np.std(oos_sharpes, ddof=1))
+    if std_sr < 1e-8:
+        std_sr = 1e-8
+    se = std_sr / np.sqrt(n)
+    z = (mean_sr - benchmark) / se
+    from math import erf, sqrt as m_sqrt
+
+    psr = 0.5 * (1.0 + erf(z / m_sqrt(2.0)))
+    return max(0.0, min(1.0, psr)), max(0.0, min(1.0, 1.0 - psr))
+
+
+def bootstrap_confidence_interval(
+    oos_sharpes: list[float],
+    n_bootstrap: int = 10000,
+    ci_level: float = 0.95,
+    seed: int = 42,
+) -> tuple[float, float]:
+    """Bootstrap 法计算 Sharpe 均值的置信区间。
+
+    从 OOS Sharpe 值中有放回地重抽样 n_bootstrap 次，
+    每次计算均值，取百分位数作为置信区间。
+
+    参数:
+        oos_sharpes: 各窗口 OOS Sharpe 列表。
+        n_bootstrap:  Bootstrap 重抽样次数。
+        ci_level:    置信水平（默认 0.95 → 95% CI）。
+        seed:        随机种子。
+
+    返回:
+        tuple[float, float]: (下界, 上界)。
+    """
+    if not oos_sharpes or len(oos_sharpes) < 2:
+        return 0.0, 0.0
+    rng = np.random.default_rng(seed)
+    arr = np.array(oos_sharpes, dtype=np.float64)
+    n = len(arr)
+    means = np.empty(n_bootstrap, dtype=np.float64)
+    for i in range(n_bootstrap):
+        sample = arr[rng.integers(0, n, size=n)]
+        means[i] = float(np.mean(sample))
+    alpha = (1.0 - ci_level) / 2.0
+    lower = float(np.quantile(means, alpha))
+    upper = float(np.quantile(means, 1.0 - alpha))
+    return lower, upper
+
+
+def compute_sharpe_trend(
+    oos_sharpes: list[float],
+) -> float:
+    """计算 OOS Sharpe 随时间的线性回归斜率。
+
+    正值 → 策略在改善。负值 → 策略在衰减。接近零 → 保持稳定。
+
+    参数:
+        oos_sharpes: 按时间顺序排列的各窗口 OOS Sharpe 列表。
+
+    返回:
+        float: 每个窗口的 Sharpe 变化率（斜率 / 窗口）。
+    """
+    if not oos_sharpes or len(oos_sharpes) < 3:
+        return 0.0
+    x = np.arange(len(oos_sharpes), dtype=np.float64)
+    y = np.array(oos_sharpes, dtype=np.float64)
+    x_mean = float(np.mean(x))
+    y_mean = float(np.mean(y))
+    slope = float(np.sum((x - x_mean) * (y - y_mean)) / np.sum((x - x_mean) ** 2))
+    return slope
+
+
 # ---------------------------------------------------------------------------
 # 报告输出
 # ---------------------------------------------------------------------------
@@ -661,6 +766,14 @@ def print_walk_forward_report(
     else:
         print("  ❓ WFE = 0 — IS 平均收益接近零，无法评估泛化能力。")
 
+    print()
+    print("  📊 统计检验:")
+    psr_icon = "✅" if result.psr > 0.95 else "⚠️"
+    print(f"  PSR(Benchmark=0): {result.psr:.4f}  {psr_icon}",
+          f"{'→ 95%+置信策略真实Sharpe>0' if result.psr > 0.95 else ''}")
+    print(f"  Bootstrap 95%CI: [{result.oos_sharpe_ci_lower:.2f}, {result.oos_sharpe_ci_upper:.2f}]")
+    trend_icon = "📈" if result.sharpe_trend_slope > 0 else "📉"
+    print(f"  Sharpe 趋势(每窗口): {result.sharpe_trend_slope:+.3f} {trend_icon}")
     print()
     print("=" * 78)
     print()

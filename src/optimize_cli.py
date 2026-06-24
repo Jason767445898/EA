@@ -1012,10 +1012,16 @@ def main(argv: list[str] | None = None) -> int:
                                 f"  WFE: {wf_result.wfe:.4f}",
                                 f"  OOS Sharpe: {wf_result.oos_sharpe_mean:.4f}"
                                 f" ± {wf_result.oos_sharpe_std:.4f}",
+                                f"  Bootstrap 95%CI: [{wf_result.oos_sharpe_ci_lower:.2f},"
+                                f" {wf_result.oos_sharpe_ci_upper:.2f}]",
                                 f"  参数稳定性: {wf_result.param_stability:.4f}"
                                 f"{' ⚠️' if wf_result.param_stability_warning else ''}",
+                                f"  PSR(B=0): {wf_result.psr:.4f}"
+                                f" {'✅' if wf_result.psr > 0.95 else ''}",
                                 f"  DSR: {wf_result.dsr:.4f}"
                                 f" (p={wf_result.dsr_pvalue:.4f})",
+                                f"  Sharpe趋势: {wf_result.sharpe_trend_slope:+.3f}/窗口"
+                                f" {'📈' if wf_result.sharpe_trend_slope > 0 else '📉'}",
                                 wf_hdr,
                             ]
                             for line in wf_report:

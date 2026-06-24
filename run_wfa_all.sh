@@ -62,20 +62,23 @@ echo "=================================================================" >> "$SU
 echo "  WFA 对比汇总 — $(date '+%Y-%m-%d %H:%M:%S')" >> "$SUMMARY"
 echo "=================================================================" >> "$SUMMARY"
 echo "" >> "$SUMMARY"
-echo "来源 | 候选 | WFE | OOS Sharpe(均值) | DSR | p值 | 稳定性" >> "$SUMMARY"
-echo "-----|------|-----|-----------------|-----|-----|--------" >> "$SUMMARY"
+echo "来源 | 候选 | WFE | OOS Sharpe(均值) | PSR | 95%CI | 趋势 | DSR | p值 | 稳定性" >> "$SUMMARY"
+echo "-----|------|-----|-----------------|-----|----------|------|-----|-----|--------" >> "$SUMMARY"
 
 for dir in "${BASE}"/v3/candidate_* "${BASE}"/v3deep/candidate_*; do
     tag=$(echo "$dir" | sed 's|.*/v3deep/||;s|.*/v3/||')
     src=$(echo "$dir" | grep -q "v3deep" && echo "v3deep" || echo "v3")
     report=$(ls -t "$dir"/validate_report_*.txt 2>/dev/null | head -1)
     if [ -f "$report" ]; then
-        wfe=$(grep "WFE:" "$report" | awk '{print $NF}')
-        sharpe=$(grep "OOS Sharpe:" "$report" | awk '{print $3}')
-        dsr=$(grep "DSR:" "$report" | awk '{print $2}')
-        pval=$(grep "DSR:" "$report" | grep -o 'p=[0-9.]*' | cut -d= -f2)
-        stability=$(grep "参数稳定性:" "$report" | awk '{print $NF}')
-        echo "$src | $tag | $wfe | $sharpe | $dsr | $pval | $stability" >> "$SUMMARY"
+        wfe=$(grep "WFE:" "$report" | head -1 | awk '{print $NF}')
+        sharpe=$(grep "OOS Sharpe:" "$report" | head -1 | awk '{print $3}')
+        psr=$(grep "PSR" "$report" | head -1 | awk '{print $2}' | cut -d: -f2)
+        ci=$(grep "Bootstrap" "$report" | head -1 | grep -o '\[.*\]')
+        trend=$(grep "Sharpe 趋势" "$report" | head -1 | awk '{print $NF}')
+        dsr=$(grep "DSR:" "$report" | head -1 | awk '{print $2}')
+        pval=$(grep "DSR:" "$report" | head -1 | grep -o 'p=[0-9.]*' | cut -d= -f2)
+        stability=$(grep "参数稳定性:" "$report" | head -1 | awk '{print $NF}')
+        echo "$src | $tag | $wfe | $sharpe | $psr | $ci | $trend | $dsr | $pval | $stability" >> "$SUMMARY"
     fi
 done
 

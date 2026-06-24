@@ -1,7 +1,7 @@
 # PROJECT KNOWLEDGE BASE
 
-**Updated:** 2026-06-23
-**Commit:** pending
+**Updated:** 2026-06-24
+**Commit:** 09c59ec
 **Branch:** main
 
 ## OVERVIEW
@@ -10,14 +10,15 @@ XAUUSD H1 量化回测系统 — 非对称双驱策略。Pure Python (NumPy + Pa
 ## STRUCTURE
 ```
 EA/
-├── src/           # Application code (14 modules, ~7k LOC)
-├── config/        # YAML strategy configs (default + live candidate variants)
-├── tests/         # pytest suite (12 files, ~6k LOC, 241 tests)
-├── data/          # XAUUSD_H1_data.csv (125k rows, 2004–2026)
-├── archive/       # Backup configs
-├── media/         # Video + transcripts
-├── output*/       # Generated backtest/optimization results (gitignored)
-└── .codex_transcribe/ # Bundled transcription toolchain (not project code)
+├── src/                  # Application code (14 modules, ~7k LOC)
+├── tests/                # pytest suite (13 files, ~6k LOC, 241 tests)
+├── config/               # YAML strategy config (default.yaml)
+├── data/                 # XAUUSD_H1_data.csv (125k rows, 2004–2026)
+├── output*/              # Generated backtest/optimization results (gitignored)
+├── .omo/                 # Work plans + session continuation (gitignored)
+├── pyproject.toml        # Pytest config + project metadata
+├── requirements.txt      # 6 core dependencies
+└── .codex_transcribe/    # Bundled transcription toolchain (not project code)
 ```
 
 ## WHERE TO LOOK
@@ -29,12 +30,14 @@ EA/
 | Strategy signals | `src/strategy.py` | Core: asymmetric long/short signals, trailing stops |
 | Backtest engine | `src/backtest.py` | Bar-by-bar simulation, pending orders, cost model |
 | Indicators | `src/indicators.py` | PSAR, MACD, ATR (pure NumPy, no pandas) |
+| Data loading | `src/data_loader.py` | CSV parsing, date filtering, OHLCV validation |
 | Parameter optimization | `src/optimizer.py` | 13-param spec, grid + Optuna TPE, fitness functions |
 | Walk-Forward | `src/walk_forward.py` | WFE, param stability, DSR, rolling IS/OOS windows |
 | Reports | `src/reporting.py` | Trade CSV, equity CSV, equity curve PNG, summary report |
 | Exhaustive search | `src/exhaustive_search.py` | Sobol sequence coverage + multi-seed Optuna TPE |
 | Anti-overfitting filter | `src/anti_overfit.py` | 4-layer filter, diversity clustering, holdout validation |
 | Parallel backtest runner | `src/parallel_runner.py` | Batch backtest evaluator (multiprocessing) |
+| News filter | `config/default.yaml:news_filter` | Time-window-based news avoidance |
 | Strategy spec | README §5 | Asymmetric long/short design, entry/exit logic |
 | Optimization guide | README §3–4 | CLI recipes, anti-overfit methodology |
 
@@ -51,6 +54,7 @@ EA/
 | `generate_signals()` | function | `src/strategy.py` | Long/short signal generation (no look-ahead) |
 | `run_backtest()` | function | `src/backtest.py` | Bar-by-bar simulation engine |
 | `calc_psar() / calc_atr() / calc_macd()` | functions | `src/indicators.py` | Pure NumPy indicator calculations |
+| `load_csv() / filter_dates()` | functions | `src/data_loader.py` | CSV parsing, date range filtering |
 | `compute_summary()` | function | `src/reporting.py` | Trade statistics aggregation |
 | `create_param_specs()` | function | `src/optimizer.py` | Returns 13-tiered ParamSpec list |
 | `generate_sobol_vectors()` | function | `src/exhaustive_search.py` | Sobol sequence parameter space coverage |
@@ -72,6 +76,10 @@ EA/
 - **Output dirs gitignored**: `output/`, `output_*`, `__pycache__/`, `.codex_transcribe/` all in `.gitignore`.
 - **Test helpers per-file**: No shared conftest.py — each test file has inline `_make_*()` helpers. Config override via `_make_cfg(**overrides)` with `copy.deepcopy(DEFAULT_CONFIG)`.
 - **No linting/formatting configured**: No ruff, black, flake8, or mypy configs exist. Code style is convention-driven.
+- **No `__all__`**: Public API is documentation-driven, not explicit.
+- **print() not logging**: Uses `print(..., file=sys.stderr)` with `[main]`/`[error]` prefixes. Zero `logging` module usage.
+- **Mixed typing styles**: Legacy `typing.Dict/Union/Callable` coexist with PEP 604 `dict[str, X] | None`. Prefer PEP 604 for new code.
+- **Google-style docstrings**: `Args:` / `Returns:` / `Raises:` sections in docstrings.
 
 ## ANTI-PATTERNS (THIS PROJECT)
 - **DO NOT symmetrize long/short logic**: The asymmetric design (PSAR breakout vs MACD cross, dynamic vs fixed trailing) is intentional — merging them destroys the strategy.
@@ -118,3 +126,6 @@ python -m pytest tests/test_strategy.py -v
 - **Config keys are nested**: `atr.sl_multiplier` NOT flat `atr_sl_multiplier`. All YAML output uses `optimizer.apply_params()` to produce correct nested structure.
 - **`_evaluate_single()`**: Returns flat dict only (fitness, sharpe, etc.) — NOT the full `BacktestResult` object — to avoid RAM explosion from 93k-row equity curves in batch evaluation.
 - **GPU acceleration** (macOS): MLX is the only viable option (`pip install mlx`), but PSAR/EMA serial loops make `indicators.py` unsuitable for GPU. Use `--gpu` flag placeholder only; real acceleration comes from `parallel_runner.py` multiprocessing.
+- **No `__main__.py`**: `python -m src` does not work. Use `PYTHONPATH=. python src/main.py` instead.
+- **scipy dependency gap**: README §2 lists `scipy` as a dependency but `requirements.txt` does not include it. `walk_forward.py` imports `scipy.stats` — add `scipy>=1.10.0` to `requirements.txt`.
+- **`.ruff_cache/` exists without config**: Ruff has been run but no `.ruff.toml` or `[tool.ruff]` in `pyproject.toml`. Cache is safe to keep or delete.

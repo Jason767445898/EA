@@ -223,7 +223,7 @@ class TestCLIValidateIntegration:
 
         args = parse_args(
             [
-                "--data", "data/XAUUSD_H1_data.csv",
+                "--data", "data/XAUUSD_H1_data_from_kaggle_2004_2026.csv",
                 "--validate-start", "2023-01-01",
                 "--validate-end", "2024-12-31",
             ]
@@ -231,7 +231,7 @@ class TestCLIValidateIntegration:
         assert args.validate_start == "2023-01-01"
         assert args.validate_end == "2024-12-31"
 
-        args_default = parse_args(["--data", "data/XAUUSD_H1_data.csv"])
+        args_default = parse_args(["--data", "data/XAUUSD_H1_data_from_kaggle_2004_2026.csv"])
         assert args_default.validate_start is None
         assert args_default.validate_end is None
 
@@ -240,7 +240,7 @@ class TestCLIValidateIntegration:
         from src.optimize_cli import parse_args
 
         args = parse_args([
-            "--data", "data/XAUUSD_H1_data.csv",
+            "--data", "data/XAUUSD_H1_data_from_kaggle_2004_2026.csv",
             "--wf-mode", "auto",
             "--wf-min-oos-sharpe", "0.5",
             "--wf-min-oos-return", "3.0",
@@ -260,7 +260,7 @@ class TestCLIValidateIntegration:
         from src.optimize_cli import parse_args
 
         args = parse_args([
-            "--data", "data/XAUUSD_H1_data.csv",
+            "--data", "data/XAUUSD_H1_data_from_kaggle_2004_2026.csv",
             "--skip-walk-forward",
         ])
         assert args.skip_walk_forward is True

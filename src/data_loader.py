@@ -1,6 +1,10 @@
 """XAUUSD H1 CSV回测数据加载器。
 
-读取 data/XAUUSD_H1_data.csv 的分号分隔CSV文件，
+支持两种数据源（格式统一为分号分隔CSV）:
+    - Kaggle: 2004–2026, ~125k bars（覆盖面更广）
+    - MT5:   2010–2025, ~94k bars（券商原生数据）
+
+读取 data/ 下的分号分隔CSV文件，
 返回适合回测的结构化numpy数组。
 """
 

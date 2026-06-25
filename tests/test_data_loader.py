@@ -8,7 +8,7 @@ from src.data_loader import filter_dates, get_rows_between, load_csv
 
 # CSV文件的绝对路径，相对于测试目录
 CSV_PATH = os.path.join(
-    os.path.dirname(__file__), "..", "data", "XAUUSD_H1_data.csv"
+    os.path.dirname(__file__), "..", "data", "XAUUSD_H1_data_from_kaggle_2004_2026.csv"
 )
 
 

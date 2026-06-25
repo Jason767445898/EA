@@ -1,6 +1,6 @@
 # XAUUSD H1 量化回测系统
 
-PSAR 对称双驱黄金交易策略（长/短均以 PSAR 触发入场，移动止损维持非对称）。纯 Python（NumPy + Pandas），逐 K 线仿真回测，零框架依赖。2010–2025，~93k H1 K 线。
+PSAR 对称双驱黄金交易策略（长/短均以 PSAR 触发入场，移动止损维持非对称）。纯 Python（NumPy + Pandas），逐 K 线仿真回测，零框架依赖。2010–2025，~94k H1 K 线。支持双数据源：Kaggle（2004–2026）和 MT5 券商原生（2010–2025）。
 
 > 代码规范与架构见 [`AGENTS.md`](AGENTS.md)。
 
@@ -24,9 +24,18 @@ PSAR 对称双驱黄金交易策略（长/短均以 PSAR 触发入场，移动�
 ## 1. 快速开始
 
 ```bash
+# Kaggle 数据（推荐：跨度最长）
 PYTHONPATH=. python src/main.py \
   --config config/default.yaml \
-  --data data/XAUUSD_H1_data.csv \
+  --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \
+  --start 2010-01-01 \
+  --end 2025-12-31 \
+  --output output/
+
+# MT5 数据（券商原生）
+PYTHONPATH=. python src/main.py \
+  --config config/default.yaml \
+  --data data/XAUUSD_H1_data_from_MT5_2010_2025.csv \
   --start 2010-01-01 \
   --end 2025-12-31 \
   --output output/
@@ -55,6 +64,20 @@ equity.png   — 权益曲线 + 回撤图
 report.txt   — 回测摘要
 ```
 
+### 数据源
+
+提供两份 XAUUSD H1 数据，格式统一：
+
+| 数据源 | 文件名 | K线数 | 时间范围 | 特点 |
+|--------|--------|-------|----------|------|
+| **Kaggle** | `XAUUSD_H1_data_from_kaggle_2004_2026.csv` | 125k | 2004–2026 | 覆盖面最广，适合长期回测 |
+| **MT5** | `XAUUSD_H1_data_from_MT5_2010_2025.csv` | 94k | 2010–2025 | 券商原生 tick 数据，Volume 更精确 |
+
+两者 Volume 数值一致（同一 K 线差异 < 1 tick），可互相验证。推荐用法：
+- **回测**：用 Kaggle 数据获取最大时间跨度
+- **实盘参考**：用 MT5 数据（与实际交易环境一致）
+- **交叉验证**：Kaggle 上训练参数，MT5 上验证稳健性
+
 ---
 
 ## 2. 环境与安装
@@ -80,7 +103,7 @@ Tier 1 粗粒度遍历，约 7.98 万组合，~4 小时：
 
 ```bash
 PYTHONPATH=. python src/optimize_cli.py \
-  --data data/XAUUSD_H1_data.csv \
+  --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \
   --algo grid --tiers 1 --jobs 8
 ```
 
@@ -88,7 +111,7 @@ PYTHONPATH=. python src/optimize_cli.py \
 
 ```bash
 PYTHONPATH=. python src/optimize_cli.py \
-  --data data/XAUUSD_H1_data.csv \
+  --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \
   --start 2010-01-01 --end 2020-12-31 \
   --validate-start 2021-01-01 --validate-end 2023-12-31 \
   --algo optuna --trials 500 --jobs 4 \
@@ -102,7 +125,7 @@ PYTHONPATH=. python src/optimize_cli.py \
 
 ```bash
 PYTHONPATH=. python src/optimize_cli.py \
-  --data data/XAUUSD_H1_data.csv \
+  --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \
   --config config/default.yaml \
   --algo exhaustive \
   --start 2010-01-01 --end 2023-12-31 \
@@ -130,6 +153,25 @@ PYTHONPATH=. python src/optimize_cli.py \
 ```bash
 # 中断后重跑，自动从上次断开处继续
 ... --resume
+```
+
+**交叉验证**：Kaggle 训练 → MT5 验证，确保参数在真实券商数据上依然有效：
+
+```bash
+PYTHONPATH=. python src/optimize_cli.py \
+  --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \
+  --start 2010-01-01 --end 2018-12-31 \
+  --validate-start 2019-01-01 --validate-end 2023-12-31 \
+  --algo optuna --trials 500 --jobs 4 \
+  --fitness oos_composite --wf-mode auto \
+  --output output_oos_kaggle_v1/
+
+# 将最优参数在 MT5 数据上跑一遍验证
+PYTHONPATH=. python src/main.py \
+  --config output_oos_kaggle_v1/best_config.yaml \
+  --data data/XAUUSD_H1_data_from_MT5_2010_2025.csv \
+  --start 2010-01-01 --end 2025-12-31 \
+  --output output_cross_validate/
 ```
 
 **GPU 加速**：macOS 支持 `--gpu` 标志。当前为占位钩子（检测 MLX/MPS/CPU），实际 GPU 加速指标计算将在后续版本实现。不加 `--gpu` 无影响。
@@ -191,7 +233,7 @@ PYTHONPATH=. python src/optimize_cli.py \
 
 ```bash
 PYTHONPATH=. python src/optimize_cli.py \
-  --data data/XAUUSD_H1_data.csv \
+  --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \
   --start 2010-01-01 --end 2020-12-31 \
   --validate-start 2021-01-01 --validate-end 2023-12-31 \
   --algo optuna --trials 500 --jobs 4 \
@@ -295,7 +337,8 @@ EA/
 │   ├── default.yaml                  # 默认配置（30 个参数）
 │   └── live_candidate_robust_*.yaml   # 实盘候选参数
 ├── data/
-│   └── XAUUSD_H1_data.csv            # 历史数据（125k 行，2004–2026）
+│   ├── XAUUSD_H1_data_from_kaggle_2004_2026.csv  # 125k 行，2004–2026（覆盖面广）
+│   └── XAUUSD_H1_data_from_MT5_2010_2025.csv     # 94k 行，2010–2025（券商原生）
 ├── src/                              # 14 个模块
 │   ├── main.py                        # 回测 CLI 入口
 │   ├── config.py                      # YAML 配置加载与校验

@@ -12,7 +12,7 @@ CLI入口 — 编排完整的EA回测流程。
   7. 保存输出（交易CSV、权益CSV、权益曲线PNG）
 
 用法:
-    python src/main.py --data data/XAUUSD_H1_data.csv \\
+    python src/main.py --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \\
                        --start 2010-01-01 --end 2010-03-01 \\
                        --output output/
 """

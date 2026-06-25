@@ -60,7 +60,8 @@ EA/
 ├── config/
 │   └── default.yaml                  # 默认配置（30 个叶子参数）
 ├── data/
-│   └── XAUUSD_H1_data.csv            # 125k 行，2004–2026
+│   ├── XAUUSD_H1_data_from_kaggle_2004_2026.csv  # 125k bars, 2004–2026
+│   └── XAUUSD_H1_data_from_MT5_2010_2025.csv     # 94k bars, 2010–2025
 ├── archive_old_results/              # 旧版结果归档（exhaustive_v1/v2，弃用YAML等）
 ├── archive_failed_experiments/       # 失败实验代码归档（regime.py，路A/A2备份）
 ├── AGENTS.md                          # 项目规范与约束
@@ -172,19 +173,19 @@ v3_deep 的 C03 候选在 2024-2025 OOS 达到 Sharpe 3.94，+149.4% 收益，5/
 
 ```bash
 # 回测
-PYTHONPATH=. python src/main.py --config config/default.yaml --data data/XAUUSD_H1_data.csv --output output/
+PYTHONPATH=. python src/main.py --config config/default.yaml --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv --output output/
 
 # 穷举寻参（推荐）
-PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv --algo exhaustive --start 2010-01-01 --end 2023-12-31 --sobol-samples 8192 --tpe-seeds 8 --trials 500 --candidates 8 --jobs 8 --output output_exhaustive/
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv --algo exhaustive --start 2010-01-01 --end 2023-12-31 --sobol-samples 8192 --tpe-seeds 8 --trials 500 --candidates 8 --jobs 8 --output output_exhaustive/
 
 # 深度重搜
 PYTHONPATH=. python src/optimize_cli.py ... --sobol-samples 16384 --tpe-seeds 16 --trials 1000 --output output_exhaustive_deep/
 
 # OOS 验证
-PYTHONPATH=. python src/main.py --config output_exhaustive/live_candidates/candidate_NN.yaml --data data/XAUUSD_H1_data.csv --start 2024-01-01 --end 2025-12-31 --output oos/
+PYTHONPATH=. python src/main.py --config output_exhaustive/live_candidates/candidate_NN.yaml --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv --start 2024-01-01 --end 2025-12-31 --output oos/
 
 # WFA 严格验证
-PYTHONPATH=. python src/optimize_cli.py --config <candidate>.yaml --data data/XAUUSD_H1_data.csv --algo optuna --fitness oos_composite --wf-mode auto --start 2010-01-01 --end 2020-12-31 --validate-start 2021-01-01 --validate-end 2023-12-31 --trials 200 --jobs 4 --output output_wfa/
+PYTHONPATH=. python src/optimize_cli.py --config <candidate>.yaml --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv --algo optuna --fitness oos_composite --wf-mode auto --start 2010-01-01 --end 2020-12-31 --validate-start 2021-01-01 --validate-end 2023-12-31 --trials 200 --jobs 4 --output output_wfa/
 
 # 全部测试
 python -m pytest tests/ -v

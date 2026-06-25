@@ -8,7 +8,7 @@ CLI入口 — EA参数优化器。
   3. both    — 先网格搜索缩小范围，再用Optuna精细搜索（默认）
 
 用法:
-    python src/optimize_cli.py --data data/XAUUSD_H1_data.csv \\
+    python src/optimize_cli.py --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \\
                               --algo both \\
                               --trials 500 \\
                               --jobs 4 \\

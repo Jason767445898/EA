@@ -13,7 +13,7 @@ EA/
 ├── src/                  # Application code (14 modules, ~7k LOC)
 ├── tests/                # pytest suite (13 files, ~6k LOC, 241 tests)
 ├── config/               # YAML strategy config (default.yaml)
-├── data/                 # XAUUSD_H1_data.csv (125k rows, 2004–2026)
+├── data/                 # XAUUSD H1 CSV data (two sources)
 ├── output*/              # Generated backtest/optimization results (gitignored)
 ├── .omo/                 # Work plans + session continuation (gitignored)
 ├── pyproject.toml        # Pytest config + project metadata
@@ -97,14 +97,20 @@ EA/
 
 ## COMMANDS
 ```bash
-# Run backtest
-PYTHONPATH=. python src/main.py --config config/default.yaml --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2025-12-31 --output output/
+# Run backtest (Kaggle data: 2004–2026, 125k bars)
+PYTHONPATH=. python src/main.py --config config/default.yaml --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv --start 2010-01-01 --end 2025-12-31 --output output/
+
+# Run backtest (MT5 data: 2010–2025, 94k bars)
+PYTHONPATH=. python src/main.py --config config/default.yaml --data data/XAUUSD_H1_data_from_MT5_2010_2025.csv --start 2010-01-01 --end 2025-12-31 --output output/
 
 # Run optimizer (recommended: Optuna + OOS target + auto WFA gating)
-PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv --start 2010-01-01 --end 2020-12-31 --validate-start 2021-01-01 --validate-end 2023-12-31 --algo optuna --trials 500 --jobs 4 --fitness oos_composite --wf-mode auto --output output_optimize_auto_wf_v1/
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv --start 2010-01-01 --end 2020-12-31 --validate-start 2021-01-01 --validate-end 2023-12-31 --algo optuna --trials 500 --jobs 4 --fitness oos_composite --wf-mode auto --output output_optimize_auto_wf_v1/
 
 # Run exhaustive search pipeline (6-phase: Sobol + Optuna + filter + cluster + holdout)
-PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data.csv --algo exhaustive --start 2010-01-01 --end 2023-12-31 --sobol-samples 8192 --tpe-seeds 8 --trials 500 --candidates 8 --jobs 8 --output output_exhaustive_v1/
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv --algo exhaustive --start 2010-01-01 --end 2023-12-31 --sobol-samples 8192 --tpe-seeds 8 --trials 500 --candidates 8 --jobs 8 --output output_exhaustive_v1/
+
+# Cross-validation: train on Kaggle, validate on MT5
+PYTHONPATH=. python src/optimize_cli.py --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv --start 2010-01-01 --end 2018-12-31 --validate-start 2019-01-01 --validate-end 2023-12-31 --algo optuna --trials 500 --jobs 4 --fitness oos_composite --wf-mode auto --output output_oos_kaggle_v1/
 
 # Run all tests (241 tests)
 python -m pytest tests/ -v
@@ -118,7 +124,7 @@ python -m pytest tests/test_strategy.py -v
 
 ## NOTES
 - `config/default.yaml` is the **primary config** — canonical defaults live here AND in `src/config.py:DEFAULT_CONFIG`. The Python dict is the source of truth for defaults; the YAML documents them.
-- README references AGENTS.md but it was previously missing — this file is the first generation.
+- **Two data sources available**: `data/XAUUSD_H1_data_from_kaggle_2004_2026.csv` (125k bars, 2004–2026, broader coverage) and `data/XAUUSD_H1_data_from_MT5_2010_2025.csv` (94k bars, 2010–2025, broker-native). Volume values are consistent between sources for the same bars. Use Kaggle for maximum date range, MT5 for broker-accurate tick data. Combine both for cross-validation (train on one, validate on the other).
 - `--wf-mode auto` with `--fitness oos_composite` is the recommended one-step optimization workflow. Two-command workflows (grid then optuna separately) may produce inconsistent OOS results.
 - `PYTHONPATH=.` is mandatory for all CLI commands. Without it, `src.` imports fail.
 - macOS: optimization runs auto-enable `caffeinate -di` to prevent sleep.

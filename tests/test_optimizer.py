@@ -625,7 +625,7 @@ class TestIntegrationOptimizePipeline:
     def optimize_data(self) -> dict[str, np.ndarray]:
         """加载真实CSV数据的前2000行。"""
         from src.data_loader import load_csv
-        csv_path = os.path.join(os.path.dirname(__file__), "..", "data", "XAUUSD_H1_data.csv")
+        csv_path = os.path.join(os.path.dirname(__file__), "..", "data", "XAUUSD_H1_data_from_kaggle_2004_2026.csv")
         if not os.path.isfile(csv_path):
             pytest.skip(f"数据文件未找到: {csv_path}")
         full_data = load_csv(csv_path)
@@ -779,7 +779,7 @@ class TestIntegrationOptimizePipeline:
         ]
 
         config = load_config("config/default.yaml")
-        data = load_csv("data/XAUUSD_H1_data.csv")
+        data = load_csv("data/XAUUSD_H1_data_from_kaggle_2004_2026.csv")
         small_data = {k: v[:2000] for k, v in data.items()}
 
         checkpoint = tmp_path / "grid_checkpoint.csv"

@@ -27,7 +27,7 @@ from src.strategy import Signal, generate_signals
 # 路径（相对于此测试文件）
 # ---------------------------------------------------------------------------
 
-_csv_path = os.path.join(os.path.dirname(__file__), "..", "data", "XAUUSD_H1_data.csv")
+_csv_path = os.path.join(os.path.dirname(__file__), "..", "data", "XAUUSD_H1_data_from_kaggle_2004_2026.csv")
 _config_path = os.path.join(os.path.dirname(__file__), "..", "config", "default.yaml")
 
 DATA_FILE_EXISTS = os.path.isfile(_csv_path)

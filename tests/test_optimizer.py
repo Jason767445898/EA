@@ -45,7 +45,7 @@ from src.optimizer import (
 
 @pytest.fixture(scope="module")
 def specs() -> list[ParamSpec]:
-    """返回13个预定义参数规格。"""
+    """返回25个预定义参数规格。"""
     return create_param_specs()
 
 
@@ -80,18 +80,18 @@ def mock_trade() -> Trade:
 class TestParamSpec:
     """验证create_param_specs返回的参数规格结构。"""
 
-    def test_create_param_specs_returns_13(self, specs: list[ParamSpec]) -> None:
-        """总参数数应为13个。"""
-        assert len(specs) == 13
+    def test_create_param_specs_returns_25(self, specs: list[ParamSpec]) -> None:
+        """总参数数应为25个。"""
+        assert len(specs) == 25
 
     def test_tiers_are_correct(self, specs: list[ParamSpec]) -> None:
-        """三层分布应为5/5/3。"""
+        """三层分布应为5/5/15。"""
         tier1 = [s for s in specs if s.tier == 1]
         tier2 = [s for s in specs if s.tier == 2]
         tier3 = [s for s in specs if s.tier == 3]
         assert len(tier1) == 5, f"Tier1应为5，实际{len(tier1)}"
         assert len(tier2) == 5, f"Tier2应为5，实际{len(tier2)}"
-        assert len(tier3) == 3, f"Tier3应为3，实际{len(tier3)}"
+        assert len(tier3) == 15, f"Tier3应为15，实际{len(tier3)}"
 
     def test_all_fields_present(self, specs: list[ParamSpec]) -> None:
         """每个ParamSpec必须包含所有必需字段。"""
@@ -146,7 +146,7 @@ class TestOptimizerConfig:
         assert cfg.n_jobs == 2
         assert cfg.algo == "grid"
         assert cfg.study_name == "test_study"
-        assert len(cfg.params) == 13
+        assert len(cfg.params) == 25
 
 
 # ---------------------------------------------------------------------------
@@ -195,6 +195,52 @@ class TestValidateTrialParams:
     def test_macd_fast_equal_slow_fails(self) -> None:
         """macd.fast == macd.slow应返回False。"""
         params = {"macd.fast": 20, "macd.slow": 20}
+        assert validate_trial_params(params) is False
+
+    def test_macd_histogram_thresholds_allow_zero_or_negative(self) -> None:
+        """MACD柱状图阈值可以为0或负数。"""
+        params = {
+            "macd.long_histogram_min": 0.0,
+            "macd.short_histogram_max": -0.05,
+            "macd.long_histogram_min_bars": 3,
+            "macd.short_histogram_max_bars": 3,
+        }
+        assert validate_trial_params(params) is True
+
+    def test_atr_ratio_min_greater_than_max_fails(self) -> None:
+        """ATR ratio下界大于上界应返回False。"""
+        params = {
+            "volatility.long_atr_ratio_min": 1.2,
+            "volatility.long_atr_ratio_max": 1.0,
+        }
+        assert validate_trial_params(params) is False
+
+    def test_atr_ratio_valid_bounds_pass(self) -> None:
+        """ATR ratio上下界合法应返回True。"""
+        params = {
+            "volatility.long_atr_ratio_min": 0.8,
+            "volatility.long_atr_ratio_max": 1.2,
+            "volatility.short_atr_ratio_min": 0.8,
+            "volatility.short_atr_ratio_max": 1.3,
+        }
+        assert validate_trial_params(params) is True
+
+    def test_ema_distance_bounds_allow_negative_values(self) -> None:
+        """EMA距离边界允许负数。"""
+        params = {
+            "trend.long_close_ema_distance_min": -15.0,
+            "trend.long_close_ema_distance_max": 10.0,
+            "trend.short_close_ema_distance_min": -10.0,
+            "trend.short_close_ema_distance_max": 20.0,
+        }
+        assert validate_trial_params(params) is True
+
+    def test_ema_distance_min_greater_than_max_fails(self) -> None:
+        """EMA距离下界大于上界应返回False。"""
+        params = {
+            "trend.short_close_ema_distance_min": 10.0,
+            "trend.short_close_ema_distance_max": -5.0,
+        }
         assert validate_trial_params(params) is False
 
     def test_partial_params_pass_without_conflict(self) -> None:
@@ -711,7 +757,7 @@ class TestIntegrationOptimizePipeline:
     ) -> None:
         """完整管道：参数规格→向量生成→评估→评分→排序。"""
         # 1. 参数规格
-        assert len(specs) == 13
+        assert len(specs) == 25
 
         # 2. 使用精简参数生成小规模网格向量（避免123k全量生成）
         tiny_specs = [

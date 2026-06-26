@@ -1,0 +1,16 @@
+macd:
+  long_filter_enabled: true
+  long_histogram_min: 0.05
+  long_histogram_min_bars: 3
+  short_filter_enabled: true
+  short_histogram_max: 0.0
+  short_histogram_max_bars: 3
+
+trend:
+  long_ema_period: 200
+  short_ema_period: 200
+  ema_distance_filter_enabled: true
+  long_close_ema_distance_min: -15.0
+  long_close_ema_distance_max: 20.0
+  short_close_ema_distance_min: -10.0
+  short_close_ema_distance_max: 20.0

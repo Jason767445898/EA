@@ -22,6 +22,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from src.indicators import calc_ema
+
 # ---------------------------------------------------------------------------
 # 数据类型
 # ---------------------------------------------------------------------------
@@ -103,43 +105,125 @@ def generate_signals(
     offset_pts = config["risk"]["buy_stop_offset_points"]
     offset_dollar = offset_pts * 0.01  # XAUUSD 1点 = $0.01
     long_entry_mode = config["risk"].get("long_entry_price_mode", "signal_high")
+    enable_long = config["risk"].get("enable_long", True)
+    enable_short = config["risk"].get("enable_short", True)
+    long_macd_filter = config["macd"].get("long_filter_enabled", False)
+    long_macd_min = float(config["macd"].get("long_histogram_min", 0.0))
+    long_macd_min_bars = int(config["macd"].get("long_histogram_min_bars", 1))
+    short_macd_filter = config["macd"].get("short_filter_enabled", False)
+    short_macd_max = float(config["macd"].get("short_histogram_max", 0.0))
+    short_macd_max_bars = int(config["macd"].get("short_histogram_max_bars", 1))
+    trend_config = config.get("trend", {})
+    long_ema_filter = trend_config.get("long_ema_filter_enabled", False)
+    short_ema_filter = trend_config.get("short_ema_filter_enabled", False)
+    ema_distance_filter = trend_config.get("ema_distance_filter_enabled", False)
+    long_distance_min = float(trend_config.get("long_close_ema_distance_min", -float("inf")))
+    long_distance_max = float(trend_config.get("long_close_ema_distance_max", float("inf")))
+    short_distance_min = float(trend_config.get("short_close_ema_distance_min", -float("inf")))
+    short_distance_max = float(trend_config.get("short_close_ema_distance_max", float("inf")))
+    long_ema = None
+    short_ema = None
+    if long_ema_filter or ema_distance_filter:
+        long_ema = calc_ema(close, int(trend_config.get("long_ema_period", 200)))
+    if short_ema_filter or ema_distance_filter:
+        short_ema = calc_ema(close, int(trend_config.get("short_ema_period", 200)))
+    volatility_config = config.get("volatility", {})
+    atr_ratio_filter = volatility_config.get("atr_ratio_filter_enabled", False)
+    long_atr_ratio_min = float(volatility_config.get("long_atr_ratio_min", 0.0))
+    long_atr_ratio_max = float(volatility_config.get("long_atr_ratio_max", float("inf")))
+    short_atr_ratio_min = float(volatility_config.get("short_atr_ratio_min", 0.0))
+    short_atr_ratio_max = float(volatility_config.get("short_atr_ratio_max", float("inf")))
 
     n = len(high)
     signals: list[Signal] = []
 
     # 从第2根K线开始遍历 — PSAR多头条件需要 ``high[i-2]``。
-    for i in range(2, n):
-        # ── 跳过任一所需指标为NaN的K线 ──────────────
-        if _any_nan(psar[i], psar[i - 1], atr_short[i], atr_long[i]):
-            continue
+    if enable_long:
+        for i in range(2, n):
+            # ── 跳过任一所需指标为NaN的K线 ──────────────
+            required_values = [psar[i], psar[i - 1], atr_short[i], atr_long[i]]
+            if long_macd_filter:
+                start_idx = i - long_macd_min_bars + 1
+                if start_idx < 0:
+                    continue
+                required_values.extend(macd_histogram[start_idx:i + 1])
+            if long_ema_filter or ema_distance_filter:
+                required_values.extend([close[i], long_ema[i]])
+            if _any_nan(*required_values):
+                continue
 
-        # ── 多头：PSAR上穿前一根K线高点 ───────────────
-        if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
-            entry_base = psar[i] if long_entry_mode == "sar" else high[i]
-            entry_price = entry_base + offset_dollar
-            sl_price = entry_price - atr_short[i] * sl_mult
-            tp_price = entry_price + atr_long[i] * tp_mult
+            # ── 多头：PSAR上穿前一根K线高点 ───────────────
+            if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
+                if (
+                    atr_ratio_filter
+                    and not _atr_ratio_in_range(
+                        atr_short[i],
+                        atr_long[i],
+                        long_atr_ratio_min,
+                        long_atr_ratio_max,
+                    )
+                ):
+                    continue
+                if (
+                    long_macd_filter
+                    and not _macd_histogram_window_passes(
+                        macd_histogram,
+                        i,
+                        long_macd_min,
+                        long_macd_min_bars,
+                    )
+                ):
+                    continue
+                if long_ema_filter and close[i] <= long_ema[i]:
+                    continue
+                if (
+                    ema_distance_filter
+                    and not _ema_distance_in_range(
+                        close[i],
+                        long_ema[i],
+                        long_distance_min,
+                        long_distance_max,
+                    )
+                ):
+                    continue
+                entry_base = psar[i] if long_entry_mode == "sar" else high[i]
+                entry_price = entry_base + offset_dollar
+                sl_price = entry_price - atr_short[i] * sl_mult
+                tp_price = entry_price + atr_long[i] * tp_mult
 
-            signals.append(Signal(
-                type="long",
-                bar_index=i,
-                entry_type="buy_stop",
-                entry_price=entry_price,
-                sl_price=sl_price,
-                tp_price=tp_price,
-            ))
+                signals.append(Signal(
+                    type="long",
+                    bar_index=i,
+                    entry_type="buy_stop",
+                    entry_price=entry_price,
+                    sl_price=sl_price,
+                    tp_price=tp_price,
+                ))
 
     # 生成空头信号 — PSAR看跌翻转检测（独立遍历）
-    short_signals = _generate_short_signals_psar(
-        high=high,
-        close=close,
-        psar=psar,
-        atr_short=atr_short,
-        atr_long=atr_long,
-        sl_mult=sl_mult,
-        tp_mult=tp_mult,
-    )
-    signals.extend(short_signals)
+    if enable_short:
+        short_signals = _generate_short_signals_psar(
+            high=high,
+            close=close,
+            psar=psar,
+            atr_short=atr_short,
+            atr_long=atr_long,
+            sl_mult=sl_mult,
+            tp_mult=tp_mult,
+            macd_histogram=macd_histogram,
+            short_macd_filter=short_macd_filter,
+            short_macd_max=short_macd_max,
+            short_macd_max_bars=short_macd_max_bars,
+            short_ema=short_ema,
+            short_ema_filter=short_ema_filter,
+            ema_distance_filter=ema_distance_filter,
+            short_distance_min=short_distance_min,
+            short_distance_max=short_distance_max,
+            atr_ratio_filter=atr_ratio_filter,
+            short_atr_ratio_min=short_atr_ratio_min,
+            short_atr_ratio_max=short_atr_ratio_max,
+        )
+        signals.extend(short_signals)
     return signals
 
 
@@ -220,6 +304,18 @@ def _generate_short_signals_psar(
     atr_long: np.ndarray,
     sl_mult: float,
     tp_mult: float,
+    macd_histogram: np.ndarray,
+    short_macd_filter: bool,
+    short_macd_max: float,
+    short_macd_max_bars: int,
+    short_ema: np.ndarray | None,
+    short_ema_filter: bool,
+    ema_distance_filter: bool,
+    short_distance_min: float,
+    short_distance_max: float,
+    atr_ratio_filter: bool,
+    short_atr_ratio_min: float,
+    short_atr_ratio_max: float,
 ) -> list[Signal]:
     """为PSAR看跌翻转生成空头信号。
 
@@ -246,10 +342,51 @@ def _generate_short_signals_psar(
     signals: list[Signal] = []
 
     for i in range(1, n):
-        if _any_nan(psar[i], psar[i - 1], atr_short[i], atr_long[i]):
+        required_values = [psar[i], psar[i - 1], atr_short[i], atr_long[i]]
+        if short_macd_filter:
+            start_idx = i - short_macd_max_bars + 1
+            if start_idx < 0:
+                continue
+            required_values.extend(macd_histogram[start_idx:i + 1])
+        if (short_ema_filter or ema_distance_filter) and short_ema is not None:
+            required_values.extend([close[i], short_ema[i]])
+        if _any_nan(*required_values):
             continue
 
         if psar[i] > high[i] and psar[i - 1] < high[i - 1]:
+            if (
+                atr_ratio_filter
+                and not _atr_ratio_in_range(
+                    atr_short[i],
+                    atr_long[i],
+                    short_atr_ratio_min,
+                    short_atr_ratio_max,
+                )
+            ):
+                continue
+            if (
+                short_macd_filter
+                and not _macd_histogram_window_below(
+                    macd_histogram,
+                    i,
+                    short_macd_max,
+                    short_macd_max_bars,
+                )
+            ):
+                continue
+            if short_ema_filter and short_ema is not None and close[i] >= short_ema[i]:
+                continue
+            if (
+                ema_distance_filter
+                and short_ema is not None
+                and not _ema_distance_in_range(
+                    close[i],
+                    short_ema[i],
+                    short_distance_min,
+                    short_distance_max,
+                )
+            ):
+                continue
             entry_price = close[i]
             sl_price = entry_price + atr_short[i] * sl_mult
             tp_price = entry_price - atr_long[i] * tp_mult
@@ -269,3 +406,57 @@ def _generate_short_signals_psar(
 def _any_nan(*values: float) -> bool:
     """如果任一*values*为NaN，返回``True``。"""
     return any(np.isnan(v) for v in values)
+
+
+def _macd_histogram_window_passes(
+    histogram: np.ndarray,
+    end_index: int,
+    minimum: float,
+    bars: int,
+) -> bool:
+    """检查多头MACD动量过滤窗口是否全部高于阈值。"""
+    start_index = end_index - bars + 1
+    if start_index < 0:
+        return False
+    return bool(np.all(histogram[start_index:end_index + 1] > minimum))
+
+
+def _macd_histogram_window_below(
+    histogram: np.ndarray,
+    end_index: int,
+    maximum: float,
+    bars: int,
+) -> bool:
+    """检查空头MACD动量过滤窗口是否全部低于阈值。"""
+    start_index = end_index - bars + 1
+    if start_index < 0:
+        return False
+    return bool(np.all(histogram[start_index:end_index + 1] < maximum))
+
+
+def _atr_ratio_in_range(
+    atr_short_value: float,
+    atr_long_value: float,
+    minimum: float,
+    maximum: float,
+) -> bool:
+    """检查短ATR/长ATR是否落在指定区间。"""
+    if np.isnan(atr_short_value) or np.isnan(atr_long_value):
+        return False
+    if atr_long_value <= 0:
+        return False
+    ratio = atr_short_value / atr_long_value
+    return minimum <= ratio <= maximum
+
+
+def _ema_distance_in_range(
+    close_value: float,
+    ema_value: float,
+    minimum: float,
+    maximum: float,
+) -> bool:
+    """检查 close-EMA 是否落在指定区间。"""
+    if np.isnan(close_value) or np.isnan(ema_value):
+        return False
+    distance = close_value - ema_value
+    return minimum <= distance <= maximum

@@ -149,7 +149,7 @@ score = mean(window_oos_return) - 0.5 * std(window_oos_return)
 
 ## 七、先降维，再逐层扩展
 
-13 维同时搜索容易找到历史噪声中的组合。建议先只优化 Tier 1。
+当前 21 维同时搜索容易找到历史噪声中的组合。建议先只优化 Tier 1。
 
 Tier 1 参数：
 
@@ -275,3 +275,145 @@ OOS交易数 >= 100
 - 是否需要降低交易频率
 - 是否需要改成多参数簇组合，而不是单参数实盘
 
+## 十一、当前执行目标
+
+当前目标不是证明 `exhaustive_v3` 或 `exhaustive_v3_deep` 已经可用，而是建立一条 WFA 优先的搜索路径，找到至少一组能够在严格反过拟合过滤下站住的参数。
+
+目标定义：
+
+```text
+实现并验证一个 WFA 优先的反过拟合参数搜索流程，
+用于寻找能通过 WFA、PSR、DSR、参数稳定性四层过滤的 XAUUSD H1 策略参数。
+```
+
+严格通过标准：
+
+```text
+WFE >= 0.60
+PSR > 0.95
+DSR p-value <= 0.05
+param_stability >= 0.60
+```
+
+建议附加标准：
+
+```text
+worst window OOS Sharpe >= 0
+positive window ratio = 1.00
+每个 WFA OOS 窗口交易数 >= 30
+最终盲测 OOS 收益 > 0
+最终盲测 OOS PF >= 1.05
+```
+
+## 十二、落地执行清单
+
+### 1. 固定最终盲测区间
+
+先锁定数据切分，不再反复修改：
+
+```text
+WFA 搜索区间：2010-01-01 至 2022-12-31
+验证区间：2023-01-01 至 2023-12-31
+最终盲测区间：2024-01-01 至 2025-12-31
+```
+
+`2024-2025` 只用于最终观察，不能被反复用于调参。
+
+### 2. 先复盘已有候选失败原因
+
+对 `output_exhaustive_v3` 和 `output_exhaustive_v3_deep` 的候选做四层复验，记录每个候选失败在哪一层：
+
+```text
+WFA / WFE
+PSR
+DSR
+参数稳定性
+窗口一致性
+```
+
+如果候选普遍失败在 WFE 和 DSR，说明原搜索目标偏向单段 OOS 表现，需要切换为 WFA 优先搜索，而不是继续扩大原 exhaustive 搜索。
+
+### 3. Tier 1 找稳定区域
+
+只搜索最高影响的 5 个参数：
+
+```text
+atr.sl_multiplier
+atr.tp_multiplier
+psar.step
+psar.maximum
+risk.short_fixed_trail_points
+```
+
+先用宽松门槛寻找活着的区域：
+
+```text
+WFE >= 0.20
+PSR > 0.90
+param_stability >= 0.50
+worst window OOS Sharpe >= -0.30
+positive window ratio >= 0.70
+```
+
+此阶段不要追求最高收益，优先找窗口表现不崩的区域。
+
+### 4. 围绕稳定区域做局部搜索
+
+将 Stage A 边缘候选作为 seed config，缩小半径做局部搜索：
+
+```text
+--wfa-seed-config <candidate.yaml>
+--wfa-local-radius-steps 2 或 3
+```
+
+局部搜索的目的不是找孤立冠军，而是确认候选附近是否存在一簇相似表现的参数。
+
+### 5. 加入 Tier 2 提升 WFE 和 DSR
+
+如果 Tier 1 能找到 PSR 高、窗口较平滑但 WFE 不足的区域，再加入 Tier 2：
+
+```text
+atr.short_period
+atr.long_period
+macd.fast
+macd.slow
+macd.signal
+```
+
+推荐方式：
+
+```text
+固定或窄化 Tier 1
+围绕 Tier 1 anchor 搜 Tier 2
+仍然使用 WFA composite 排名
+```
+
+如果 Tier 2 加入后只提高收益但恶化最差窗口，应拒绝该方向。
+
+### 6. 分阶段提高门槛
+
+建议按下面顺序推进：
+
+```text
+Stage A: WFE >= 0.20, PSR > 0.90, stability >= 0.50
+Stage B: WFE >= 0.35, PSR > 0.95, stability >= 0.60
+Stage C: WFE >= 0.50, DSR p-value <= 0.10, stability >= 0.60
+Stage D: WFE >= 0.60, PSR > 0.95, DSR p-value <= 0.05, stability >= 0.60
+```
+
+每次升级门槛前，都要保留上一阶段 CSV 和候选 YAML，避免无法追踪参数来源。
+
+### 7. 最终候选必须输出证据
+
+最终不能只给出参数 YAML，必须同时给出：
+
+```text
+wfa_candidates.csv
+candidate_XX.yaml
+四层过滤结果摘要
+每个 WFA 窗口的 OOS 指标
+参数稳定性邻域测试结果
+最终盲测 OOS 报告
+```
+
+只有当这些证据同时存在，并且四层严格门槛全部通过，才能认为找到可用候选。

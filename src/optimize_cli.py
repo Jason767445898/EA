@@ -59,11 +59,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # ── 优化控制 ──────────────────────────────────────────────────────
     parser.add_argument(
         "--algo",
-        choices=["grid", "optuna", "both", "exhaustive"],
+        choices=["grid", "optuna", "both", "exhaustive", "wfa"],
         default="both",
         help=(
             "搜索算法: grid=网格搜索, optuna=贝叶斯优化, "
-            "both=先grid后optuna, exhaustive=穷举6阶段流水线 (默认: both)"
+            "both=先grid后optuna, exhaustive=穷举6阶段流水线, "
+            "wfa=WFA优先稳健性搜索 (默认: both)"
         ),
     )
     parser.add_argument(
@@ -182,6 +183,84 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=100,
         help="自动WFA门控: 最低OOS交易笔数 (默认: 100)",
+    )
+    parser.add_argument(
+        "--wfa-train-years",
+        type=int,
+        default=5,
+        help="WFA优先搜索: 训练窗口年数 (默认: 5)",
+    )
+    parser.add_argument(
+        "--wfa-test-years",
+        type=int,
+        default=1,
+        help="WFA优先搜索: 测试窗口年数 (默认: 1)",
+    )
+    parser.add_argument(
+        "--wfa-step-years",
+        type=int,
+        default=1,
+        help="WFA优先搜索: 滚动步长年数 (默认: 1)",
+    )
+    parser.add_argument(
+        "--wfa-min-wfe",
+        type=float,
+        default=0.6,
+        help="WFA优先搜索: 最低WFE门槛 (默认: 0.6)",
+    )
+    parser.add_argument(
+        "--wfa-min-psr",
+        type=float,
+        default=0.95,
+        help="WFA优先搜索: 最低PSR门槛 (默认: 0.95)",
+    )
+    parser.add_argument(
+        "--wfa-max-dsr-pvalue",
+        type=float,
+        default=0.05,
+        help="WFA优先搜索: 最高DSR p-value门槛 (默认: 0.05)",
+    )
+    parser.add_argument(
+        "--wfa-dsr-trials",
+        type=int,
+        default=100,
+        help="WFA优先搜索: DSR多重检验试验次数估计 (默认: 100)",
+    )
+    parser.add_argument(
+        "--wfa-min-stability",
+        type=float,
+        default=0.6,
+        help="WFA优先搜索: 最低参数稳定性门槛 (默认: 0.6)",
+    )
+    parser.add_argument(
+        "--wfa-min-window-sharpe",
+        type=float,
+        default=0.0,
+        help="WFA优先搜索: 每个窗口最低OOS Sharpe (默认: 0.0)",
+    )
+    parser.add_argument(
+        "--wfa-min-positive-window-ratio",
+        type=float,
+        default=1.0,
+        help="WFA优先搜索: OOS Sharpe为正的最低窗口比例 (默认: 1.0)",
+    )
+    parser.add_argument(
+        "--wfa-max-stability-neighbors",
+        type=int,
+        default=0,
+        help="WFA优先搜索: 参数扰动稳定性邻居数，0=跳过扰动 (默认: 0)",
+    )
+    parser.add_argument(
+        "--wfa-seed-config",
+        action="append",
+        default=[],
+        help="WFA优先搜索: 用作局部搜索中心的YAML配置，可重复传入",
+    )
+    parser.add_argument(
+        "--wfa-local-radius-steps",
+        type=int,
+        default=0,
+        help="WFA优先搜索: 围绕种子配置的局部扰动半径，按ParamSpec step计 (默认: 0)",
     )
 
     # ── 穷举搜索专用参数 ──────────────────────────────────────────────
@@ -398,6 +477,113 @@ def _cluster_diverse_candidates(
             selected_vecs.append(vec)
 
     return selected
+
+
+def _run_wfa_search_pipeline(
+    args: argparse.Namespace,
+    config: dict,
+    data: dict,
+    specs: list,
+) -> int:
+    """运行 WFA 优先稳健性搜索。"""
+    from src.wfa_search import (
+        WFAFilterThresholds,
+        WFAFixedConfig,
+        params_from_config,
+        run_wfa_candidate_search,
+        save_wfa_search_results,
+        save_wfa_window_results,
+    )
+
+    thresholds = WFAFilterThresholds(
+        min_wfe=args.wfa_min_wfe,
+        min_window_oos_sharpe=args.wfa_min_window_sharpe,
+        min_positive_window_ratio=args.wfa_min_positive_window_ratio,
+        min_psr=args.wfa_min_psr,
+        max_dsr_pvalue=args.wfa_max_dsr_pvalue,
+        min_param_stability=args.wfa_min_stability,
+        min_trades_per_window=args.wf_min_oos_trades,
+    )
+    wfa_cfg = WFAFixedConfig(
+        train_years=args.wfa_train_years,
+        test_years=args.wfa_test_years,
+        step_years=args.wfa_step_years,
+        random_seed=42,
+        n_dsr_trials=max(args.wfa_dsr_trials, 2),
+        max_stability_neighbors=args.wfa_max_stability_neighbors,
+        thresholds=thresholds,
+    )
+
+    seed_params: list[dict[str, float]] = []
+    for seed_path in args.wfa_seed_config:
+        try:
+            seed_cfg = load_config(seed_path)
+            params = params_from_config(seed_cfg, specs)
+            if len(params) == len(specs):
+                seed_params.append(params)
+            else:
+                print(
+                    f"[WFA搜索] 跳过种子配置 {seed_path}: "
+                    f"只提取到 {len(params)}/{len(specs)} 个参数",
+                    file=sys.stderr,
+                )
+        except Exception as exc:
+            print(f"[WFA搜索] 种子配置加载失败 {seed_path}: {exc}", file=sys.stderr)
+
+    mode = "局部" if seed_params and args.wfa_local_radius_steps > 0 else "随机"
+    print(
+        f"[WFA搜索] {mode}采样 {args.trials} 组参数, "
+        f"窗口={args.wfa_train_years}y/{args.wfa_test_years}y/"
+        f"step{args.wfa_step_years}y, tiers={args.tiers}, "
+        f"seeds={len(seed_params)}, radius={args.wfa_local_radius_steps}",
+        file=sys.stderr,
+    )
+    results = run_wfa_candidate_search(
+        specs,
+        config,
+        data,
+        n_samples=args.trials,
+        wfa_config=wfa_cfg,
+        seed_params_list=seed_params,
+        local_radius_steps=args.wfa_local_radius_steps,
+        n_jobs=args.jobs,
+    )
+
+    csv_path = os.path.join(args.output, "wfa_candidates.csv")
+    save_wfa_search_results(results, csv_path)
+    print(f"[WFA搜索] 候选CSV → {os.path.abspath(csv_path)}", file=sys.stderr)
+
+    windows_path = os.path.join(args.output, "wfa_windows.csv")
+    save_wfa_window_results(results, windows_path)
+    print(f"[WFA搜索] 窗口CSV → {os.path.abspath(windows_path)}", file=sys.stderr)
+
+    passing = [r for r in results if r.all_four_pass]
+    candidate_source = passing if passing else results[:args.candidates]
+    candidate_dicts = [
+        {"params": r.params, "fitness": r.fitness}
+        for r in candidate_source[:args.candidates]
+    ]
+    if candidate_dicts:
+        live_dir = _save_yaml_candidates(candidate_dicts, config, args.output)
+        print(f"[WFA搜索] 候选YAML → {os.path.abspath(live_dir)}/", file=sys.stderr)
+
+    print("\n" + "=" * 72, file=sys.stderr)
+    print("  WFA优先搜索完成", file=sys.stderr)
+    print("=" * 72, file=sys.stderr)
+    print(
+        f"  总候选: {len(results)}  |  四层全通过: {len(passing)}",
+        file=sys.stderr,
+    )
+    for i, r in enumerate(results[: min(10, len(results))], start=1):
+        print(
+            f"  #{i} fitness={r.fitness:.4f} all4={r.all_four_pass} "
+            f"WFE={r.wfe:.4f} PSR={r.psr:.4f} "
+            f"DSR_p={r.dsr_pvalue:.4f} stability={r.param_stability:.4f} "
+            f"OOS_SR={r.oos_sharpe_mean:.4f}",
+            file=sys.stderr,
+        )
+    print("=" * 72, file=sys.stderr)
+    return 0
 
 
 def _run_exhaustive_pipeline(
@@ -726,6 +912,9 @@ def main(argv: list[str] | None = None) -> int:
         print("[优化器] 已删除旧study数据库（--no-resume）", file=sys.stderr)
 
     storage = f"sqlite:///{db_path}"
+
+    if args.algo == "wfa":
+        return _run_wfa_search_pipeline(args, config, data, specs)
 
     if args.algo == "exhaustive":
         return _run_exhaustive_pipeline(args, config, data, tiers_set, storage)

@@ -674,6 +674,32 @@ class TestSinglePositionConstraint:
         assert len(result.trades) == 1
         assert result.trades[0].direction == "short"
 
+    def test_pending_long_does_not_override_open_short(self) -> None:
+        cfg = _make_cfg(risk={
+            "fixed_lot_size": 0.1,
+            "pending_order_expiry_bars": 5,
+        })
+
+        n = 8
+        high = np.array([100.0, 100.0, 100.0, 105.0,
+                         105.0, 105.0, 105.0, 105.0], dtype=np.float64)
+        low = np.full(n, 95.0, dtype=np.float64)
+        close = np.full(n, 100.0, dtype=np.float64)
+        data = _make_data(n, high=high, low=low, close=close)
+
+        sigs = [
+            # Creates a pending long at bar 2, but it is not filled yet.
+            _sig_long(idx=1, entry=104.0, sl=50.0, tp=200.0),
+            # Opens a short at bar 3 before the old pending long can fill.
+            _sig_short(idx=2, entry=100.0, sl=200.0, tp=0.0),
+        ]
+
+        result = run_backtest(data, sigs, cfg)
+
+        assert len(result.trades) == 1
+        assert result.trades[0].direction == "short"
+        assert result.trades[0].entry_bar == 3
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 10 — 盈亏计算正确性

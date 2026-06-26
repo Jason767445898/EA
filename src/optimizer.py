@@ -3,10 +3,10 @@
 
 提供参数规格定义、优化器配置、参数空间生成和交叉参数约束验证。
 设计为现有回测模块的**消费者** — 不修改 backtest / strategy / indicators。
-预置13个可优化参数，按影响度分为3层（Tier 1/2/3），支持网格搜索和Optuna。
+预置25个可优化参数，按影响度分为3层（Tier 1/2/3），支持网格搜索和Optuna。
 
 用法:
-    specs = create_param_specs()              # → list[ParamSpec] (13个)
+    specs = create_param_specs()              # → list[ParamSpec] (25个)
     valid = validate_trial_params(trial_dict)  # → bool
     vectors = generate_grid_vectors(specs, tier=1)  # → list[dict]
 """
@@ -86,15 +86,15 @@ class OptimizerConfig:
 
 
 def create_param_specs(tiers: set[int] | None = None) -> list[ParamSpec]:
-    """创建13个可优化参数的规格定义，按影响度分为3层，可按层级过滤。
+    """创建25个可优化参数的规格定义，按影响度分为3层，可按层级过滤。
 
     Tier 1（高影响，5个） — 直接决定盈亏空间的核心参数。
     Tier 2（中影响，5个） — 指标计算周期，影响信号质量。
-    Tier 3（低影响，3个） — 微调参数，对最终结果影响较小。
+    Tier 3（低影响，15个） — 微调参数、MACD过滤强度和状态过滤边界。
 
     参数:
         tiers: 层级集合，如 ``{1, 2}`` 仅返回 Tier 1+2 参数。
-               ``None``（默认）返回全部13个参数。
+               ``None``（默认）返回全部25个参数。
 
     返回:
         list[ParamSpec]: 按 tier 升序排列的参数规格列表；
@@ -166,7 +166,7 @@ def create_param_specs(tiers: set[int] | None = None) -> list[ParamSpec]:
         description="MACD信号线EMA周期 — 平滑柱状图的周期",
     ))
 
-    # ── Tier 3: 低影响参数 (3个) ──────────────────────────────────────
+    # ── Tier 3: 低影响参数 (15个) ──────────────────────────────────────
     specs.append(ParamSpec(
         name="atr.long_trail_multiplier",
         kind="float",
@@ -184,6 +184,78 @@ def create_param_specs(tiers: set[int] | None = None) -> list[ParamSpec]:
         kind="int",
         low=1, high=20, step=1, default=5, tier=3,
         description="挂单过期K线数 — 未成交Buy Stop在N根K线后自动撤销",
+    ))
+    specs.append(ParamSpec(
+        name="macd.long_histogram_min",
+        kind="float",
+        low=-0.20, high=0.20, step=0.05, default=0.0, tier=3,
+        description="多头MACD柱状图最低阈值 — 仅在多头MACD过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="macd.long_histogram_min_bars",
+        kind="int",
+        low=1, high=5, step=1, default=1, tier=3,
+        description="多头MACD柱状图连续达标K线数 — 仅在多头MACD过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="macd.short_histogram_max",
+        kind="float",
+        low=-0.20, high=0.20, step=0.05, default=0.0, tier=3,
+        description="空头MACD柱状图最高阈值 — 仅在空头MACD过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="macd.short_histogram_max_bars",
+        kind="int",
+        low=1, high=5, step=1, default=1, tier=3,
+        description="空头MACD柱状图连续达标K线数 — 仅在空头MACD过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="volatility.long_atr_ratio_min",
+        kind="float",
+        low=0.70, high=1.10, step=0.05, default=0.80, tier=3,
+        description="多头短ATR/长ATR下界 — 仅在ATR ratio过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="volatility.long_atr_ratio_max",
+        kind="float",
+        low=0.90, high=1.50, step=0.05, default=1.30, tier=3,
+        description="多头短ATR/长ATR上界 — 仅在ATR ratio过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="volatility.short_atr_ratio_min",
+        kind="float",
+        low=0.70, high=1.10, step=0.05, default=0.80, tier=3,
+        description="空头短ATR/长ATR下界 — 仅在ATR ratio过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="volatility.short_atr_ratio_max",
+        kind="float",
+        low=0.90, high=1.50, step=0.05, default=1.30, tier=3,
+        description="空头短ATR/长ATR上界 — 仅在ATR ratio过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="trend.long_close_ema_distance_min",
+        kind="float",
+        low=-30.0, high=10.0, step=5.0, default=-50.0, tier=3,
+        description="多头 close-EMA 距离下界 — 仅在EMA距离过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="trend.long_close_ema_distance_max",
+        kind="float",
+        low=-5.0, high=30.0, step=5.0, default=50.0, tier=3,
+        description="多头 close-EMA 距离上界 — 仅在EMA距离过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="trend.short_close_ema_distance_min",
+        kind="float",
+        low=-30.0, high=10.0, step=5.0, default=-50.0, tier=3,
+        description="空头 close-EMA 距离下界 — 仅在EMA距离过滤开启时生效",
+    ))
+    specs.append(ParamSpec(
+        name="trend.short_close_ema_distance_max",
+        kind="float",
+        low=-5.0, high=30.0, step=5.0, default=50.0, tier=3,
+        description="空头 close-EMA 距离上界 — 仅在EMA距离过滤开启时生效",
     ))
 
     # ── 按层级过滤 ──────────────────────────────────────────
@@ -213,8 +285,19 @@ def validate_trial_params(params_dict: dict[str, float]) -> bool:
     返回:
         ``True`` 如果所有约束通过，否则 ``False``。
     """
-    # ── 所有参数必须为正 ──────────────────────────────────
+    signed_thresholds = {
+        "macd.long_histogram_min",
+        "macd.short_histogram_max",
+        "trend.long_close_ema_distance_min",
+        "trend.long_close_ema_distance_max",
+        "trend.short_close_ema_distance_min",
+        "trend.short_close_ema_distance_max",
+    }
+
+    # ── 除MACD柱状图阈值外，所有参数必须为正 ───────────────
     for name, value in params_dict.items():
+        if name in signed_thresholds:
+            continue
         if value <= 0:
             return False
 
@@ -230,6 +313,32 @@ def validate_trial_params(params_dict: dict[str, float]) -> bool:
     macd_slow = params_dict.get("macd.slow")
     if macd_fast is not None and macd_slow is not None:
         if macd_fast >= macd_slow:
+            return False
+
+    # ── ATR ratio 下界必须不大于上界 ─────────────────────
+    long_atr_min = params_dict.get("volatility.long_atr_ratio_min")
+    long_atr_max = params_dict.get("volatility.long_atr_ratio_max")
+    if long_atr_min is not None and long_atr_max is not None:
+        if long_atr_min > long_atr_max:
+            return False
+
+    short_atr_min = params_dict.get("volatility.short_atr_ratio_min")
+    short_atr_max = params_dict.get("volatility.short_atr_ratio_max")
+    if short_atr_min is not None and short_atr_max is not None:
+        if short_atr_min > short_atr_max:
+            return False
+
+    # ── EMA distance 下界必须不大于上界 ───────────────────
+    long_dist_min = params_dict.get("trend.long_close_ema_distance_min")
+    long_dist_max = params_dict.get("trend.long_close_ema_distance_max")
+    if long_dist_min is not None and long_dist_max is not None:
+        if long_dist_min > long_dist_max:
+            return False
+
+    short_dist_min = params_dict.get("trend.short_close_ema_distance_min")
+    short_dist_max = params_dict.get("trend.short_close_ema_distance_max")
+    if short_dist_min is not None and short_dist_max is not None:
+        if short_dist_min > short_dist_max:
             return False
 
     return True
@@ -1461,7 +1570,7 @@ def run_grid_search(
 
 
 # ---------------------------------------------------------------------------
-# T5: Optuna贝叶斯优化 — 智能采样13维参数空间
+# T5: Optuna贝叶斯优化 — 智能采样25维参数空间
 # ---------------------------------------------------------------------------
 
 
@@ -1477,7 +1586,7 @@ def run_optuna_study(
     verbose: bool = True,
     validate_data: dict[str, np.ndarray] | None = None,
 ) -> list[dict]:
-    """Optuna TPESampler贝叶斯优化 — 智能采样13维参数空间。
+    """Optuna TPESampler贝叶斯优化 — 智能采样25维参数空间。
 
     使用 Optuna 的 TPE（Tree-structured Parzen Estimator）采样器
     对参数空间进行贝叶斯优化，相比网格搜索效率更高。

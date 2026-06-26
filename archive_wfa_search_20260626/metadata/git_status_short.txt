@@ -1,0 +1,65 @@
+ M README.md
+ M config/default.yaml
+ M src/backtest.py
+ M src/config.py
+ M src/optimize_cli.py
+ M src/optimizer.py
+ M src/strategy.py
+ M tests/test_backtest.py
+ M tests/test_config.py
+ M tests/test_optimizer.py
+ M tests/test_strategy.py
+ M wfa_anti_overfit_parameter_search_methodology.md
+?? archive_wfa_search_20260626/
+?? config/both_macd_3bar_filter.yaml
+?? config/both_macd_3bar_seed_psr62.yaml
+?? config/both_macd_3bar_seed_psr84.yaml
+?? config/both_macd_atr_ratio_broad_candidate.yaml
+?? config/both_macd_atr_ratio_filter.yaml
+?? config/both_macd_ema_distance_filter.yaml
+?? config/long_macd_3bar_filter.yaml
+?? config/long_macd_filter.yaml
+?? config/long_only.yaml
+?? config/long_strong_trend_filter.yaml
+?? config/short_macd_3bar_filter.yaml
+?? config/short_only.yaml
+?? config/short_strong_trend_filter.yaml
+?? output_wfa_long_only_tier123_local/
+?? output_wfa_position_fix_both_macd_3bar_stage_a_tier1/
+?? output_wfa_position_fix_both_macd_3bar_strict_candidate01/
+?? output_wfa_position_fix_both_macd_3bar_tier123_local/
+?? output_wfa_position_fix_both_macd_atr_ratio_broad_strict/
+?? output_wfa_position_fix_both_macd_atr_ratio_tier123_local/
+?? output_wfa_position_fix_both_macd_ema_distance_tier123_local/
+?? output_wfa_position_fix_both_macd_filter_tuned_consistency_tier123_local/
+?? output_wfa_position_fix_both_macd_filter_tuned_strict_candidate01/
+?? output_wfa_position_fix_both_macd_filter_tuned_tier123_local/
+?? output_wfa_position_fix_long_macd_3bar_stage_a_tier1/
+?? output_wfa_position_fix_long_macd_3bar_tier123_local/
+?? output_wfa_position_fix_long_macd_stage_a_tier1/
+?? output_wfa_position_fix_long_strong_trend_stage_a_tier1/
+?? output_wfa_position_fix_short_macd_3bar_stage_a_tier1/
+?? output_wfa_position_fix_short_strong_trend_stage_a_tier1/
+?? output_wfa_position_fix_stage_a_tier1/
+?? output_wfa_position_fix_tier123_local/
+?? output_wfa_short_only_tier123_local/
+?? output_wfa_smoke/
+?? output_wfa_stage_a_tier1/
+?? output_wfa_stage_a_tier1_high_wfe_local/
+?? output_wfa_stage_a_tier1_high_wfe_local_v2/
+?? output_wfa_stage_a_tier1_local/
+?? output_wfa_stage_a_tier1_wide/
+?? output_wfa_stage_b_tier12_local/
+?? output_wfa_stage_b_tier1_local/
+?? output_wfa_stage_c_tier123_local/
+?? output_wfa_stage_c_tier123_local_v2_score/
+?? output_wfa_strict_recheck_local_top8/
+?? output_wfa_strict_recheck_tier123_top8_dsr160/
+?? output_wfa_strict_recheck_tier123_v2_top8_dsr160/
+?? output_wfa_strict_recheck_tier12_top8/
+?? output_wfa_strict_recheck_tier12_top8_dsr120/
+?? output_wfa_strict_recheck_v2_top2/
+?? output_wfa_window_diagnostics_tier123_v2_top8/
+?? src/wfa_search.py
+?? tests/test_wfa_search.py
+?? wfa_search_progress_report.md

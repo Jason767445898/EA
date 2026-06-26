@@ -1,0 +1,14 @@
+macd:
+  long_filter_enabled: true
+  long_histogram_min: 0.05
+  long_histogram_min_bars: 3
+  short_filter_enabled: true
+  short_histogram_max: 0.0
+  short_histogram_max_bars: 3
+
+volatility:
+  atr_ratio_filter_enabled: true
+  long_atr_ratio_min: 0.80
+  long_atr_ratio_max: 1.30
+  short_atr_ratio_min: 0.80
+  short_atr_ratio_max: 1.30

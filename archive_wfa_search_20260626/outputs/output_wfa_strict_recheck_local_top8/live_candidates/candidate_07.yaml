@@ -1,0 +1,40 @@
+atr:
+  long_period: 50
+  long_trail_multiplier: 2.0
+  short_period: 14
+  sl_multiplier: 2.9
+  tp_multiplier: 2.0
+execution:
+  entry_commission: 3.5
+  exit_commission: 3.5
+  long_swap_per_lot_per_day: -30.0
+  short_swap_per_lot_per_day: -10.0
+  slippage_points: 2
+  spread_points: 10
+macd:
+  fast: 12
+  signal: 9
+  slow: 26
+news_filter:
+  avoid_windows:
+  - end: '22:00'
+    name: 美国重要数据默认窗口
+    start: '20:00'
+    weekday: 4
+  enabled: true
+psar:
+  maximum: 0.1
+  step: 0.05
+risk:
+  allow_hedging: false
+  allow_pyramiding: false
+  buy_stop_offset_points: 20
+  fixed_lot_size: 0.1
+  long_entry_price_mode: signal_high
+  lot_step: 0.01
+  max_lot_size: 10.0
+  min_lot_size: 0.01
+  pending_order_expiry_bars: 5
+  position_sizing: risk_pct
+  risk_per_trade_pct: 1.0
+  short_fixed_trail_points: 434

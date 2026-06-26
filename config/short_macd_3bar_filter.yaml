@@ -1,0 +1,4 @@
+macd:
+  short_filter_enabled: true
+  short_histogram_max: 0.0
+  short_histogram_max_bars: 3

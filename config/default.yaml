@@ -17,9 +17,35 @@ macd:
   fast: 12 # Fast EMA period                                        12
   slow: 26 # Slow EMA period                                        26
   signal: 9 # Signal line period                                     9
+  long_filter_enabled: false # If true, long signals require MACD histogram above threshold
+  long_histogram_min: 0.0 # Minimum MACD histogram value for long signals when filter is enabled
+  long_histogram_min_bars: 1 # Required consecutive MACD histogram bars above threshold for long signals
+  short_filter_enabled: false # If true, short signals require MACD histogram below threshold
+  short_histogram_max: 0.0 # Maximum MACD histogram value for short signals when filter is enabled
+  short_histogram_max_bars: 1 # Required consecutive MACD histogram bars below threshold for short signals
+
+trend:
+  long_ema_filter_enabled: false # If true, long signals require close above the configured EMA
+  long_ema_period: 200 # EMA period used by the optional long trend filter
+  short_ema_filter_enabled: false # If true, short signals require close below the configured EMA
+  short_ema_period: 200 # EMA period used by the optional short trend filter
+  ema_distance_filter_enabled: false # If true, entries require close minus EMA inside direction-specific bounds
+  long_close_ema_distance_min: -50.0 # Minimum close-EMA distance for long signals when distance filter is enabled
+  long_close_ema_distance_max: 50.0 # Maximum close-EMA distance for long signals when distance filter is enabled
+  short_close_ema_distance_min: -50.0 # Minimum close-EMA distance for short signals when distance filter is enabled
+  short_close_ema_distance_max: 50.0 # Maximum close-EMA distance for short signals when distance filter is enabled
+
+volatility:
+  atr_ratio_filter_enabled: false # If true, entries require short ATR / long ATR inside direction-specific bounds
+  long_atr_ratio_min: 0.80 # Minimum ATR(short)/ATR(long) for long signals when volatility filter is enabled
+  long_atr_ratio_max: 1.30 # Maximum ATR(short)/ATR(long) for long signals when volatility filter is enabled
+  short_atr_ratio_min: 0.80 # Minimum ATR(short)/ATR(long) for short signals when volatility filter is enabled
+  short_atr_ratio_max: 1.30 # Maximum ATR(short)/ATR(long) for short signals when volatility filter is enabled
 
 # Risk Management Parameters
 risk:
+  enable_long: true # Whether to generate and trade long signals
+  enable_short: true # Whether to generate and trade short signals
   short_fixed_trail_points: 200 # Fixed trailing stop distance for short positions (in points, 1 point = $0.01 for XAUUSD)  200
   buy_stop_offset_points: 20 # Buy Stop pending order offset above signal bar's high (in points)  20
   long_entry_price_mode: signal_high # Long Buy Stop base: signal_high or sar
@@ -52,5 +78,3 @@ news_filter:
       weekday: 4
       start: "20:00"
       end: "22:00"
-
-

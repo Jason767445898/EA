@@ -1,0 +1,33 @@
+atr:
+  long_period: 50
+  long_trail_multiplier: 2.1
+  short_period: 14
+  sl_multiplier: 2.6
+  tp_multiplier: 2.0
+
+macd:
+  fast: 11
+  long_filter_enabled: true
+  long_histogram_min: 0.05
+  long_histogram_min_bars: 3
+  short_filter_enabled: true
+  short_histogram_max: 0.0
+  short_histogram_max_bars: 3
+  signal: 7
+  slow: 26
+
+psar:
+  maximum: 0.1
+  step: 0.03
+
+risk:
+  buy_stop_offset_points: 20
+  pending_order_expiry_bars: 5
+  short_fixed_trail_points: 334
+
+volatility:
+  atr_ratio_filter_enabled: true
+  long_atr_ratio_min: 0.70
+  long_atr_ratio_max: 1.50
+  short_atr_ratio_min: 0.70
+  short_atr_ratio_max: 1.50

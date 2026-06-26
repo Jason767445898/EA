@@ -34,8 +34,34 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "fast": 12,
         "slow": 26,
         "signal": 9,
+        "long_filter_enabled": False,
+        "long_histogram_min": 0.0,
+        "long_histogram_min_bars": 1,
+        "short_filter_enabled": False,
+        "short_histogram_max": 0.0,
+        "short_histogram_max_bars": 1,
+    },
+    "trend": {
+        "long_ema_filter_enabled": False,
+        "long_ema_period": 200,
+        "short_ema_filter_enabled": False,
+        "short_ema_period": 200,
+        "ema_distance_filter_enabled": False,
+        "long_close_ema_distance_min": -50.0,
+        "long_close_ema_distance_max": 50.0,
+        "short_close_ema_distance_min": -50.0,
+        "short_close_ema_distance_max": 50.0,
+    },
+    "volatility": {
+        "atr_ratio_filter_enabled": False,
+        "long_atr_ratio_min": 0.80,
+        "long_atr_ratio_max": 1.30,
+        "short_atr_ratio_min": 0.80,
+        "short_atr_ratio_max": 1.30,
     },
     "risk": {
+        "enable_long": True,
+        "enable_short": True,
         "short_fixed_trail_points": 200,
         "buy_stop_offset_points": 20,
         "long_entry_price_mode": "signal_high",
@@ -150,12 +176,79 @@ def _validate_config(config: dict) -> None:
     for int_key in ("fast", "slow", "signal"):
         _must_be_positive(macd.get(int_key, 0), f"macd.{int_key}")
         _must_be_int(macd.get(int_key, 0), f"macd.{int_key}")
+    _must_be_bool(macd.get("long_filter_enabled", False),
+                  "macd.long_filter_enabled")
+    _must_be_bool(macd.get("short_filter_enabled", False),
+                  "macd.short_filter_enabled")
+    if not isinstance(macd.get("long_histogram_min", 0.0), (int, float)):
+        _fail("macd.long_histogram_min", "必须是数字")
+    if not isinstance(macd.get("short_histogram_max", 0.0), (int, float)):
+        _fail("macd.short_histogram_max", "必须是数字")
+    _must_be_positive(macd.get("long_histogram_min_bars", 1),
+                      "macd.long_histogram_min_bars")
+    _must_be_int(macd.get("long_histogram_min_bars", 1),
+                 "macd.long_histogram_min_bars")
+    _must_be_positive(macd.get("short_histogram_max_bars", 1),
+                      "macd.short_histogram_max_bars")
+    _must_be_int(macd.get("short_histogram_max_bars", 1),
+                 "macd.short_histogram_max_bars")
+
+    # ------------------------------------------------------------------
+    # 趋势过滤验证
+    # ------------------------------------------------------------------
+    trend = config.get("trend", {})
+    _must_be_bool(trend.get("long_ema_filter_enabled", False),
+                  "trend.long_ema_filter_enabled")
+    _must_be_bool(trend.get("short_ema_filter_enabled", False),
+                  "trend.short_ema_filter_enabled")
+    _must_be_bool(trend.get("ema_distance_filter_enabled", False),
+                  "trend.ema_distance_filter_enabled")
+    _must_be_positive(trend.get("long_ema_period", 200),
+                      "trend.long_ema_period")
+    _must_be_int(trend.get("long_ema_period", 200),
+                 "trend.long_ema_period")
+    _must_be_positive(trend.get("short_ema_period", 200),
+                      "trend.short_ema_period")
+    _must_be_int(trend.get("short_ema_period", 200),
+                 "trend.short_ema_period")
+    for key in (
+        "long_close_ema_distance_min",
+        "long_close_ema_distance_max",
+        "short_close_ema_distance_min",
+        "short_close_ema_distance_max",
+    ):
+        if not isinstance(trend.get(key, 0.0), (int, float)):
+            _fail(f"trend.{key}", "必须是数字")
+    if trend.get("long_close_ema_distance_min", 0) > trend.get("long_close_ema_distance_max", 0):
+        _fail("trend.long_close_ema_distance_min", "必须 <= trend.long_close_ema_distance_max")
+    if trend.get("short_close_ema_distance_min", 0) > trend.get("short_close_ema_distance_max", 0):
+        _fail("trend.short_close_ema_distance_min", "必须 <= trend.short_close_ema_distance_max")
+
+    # ------------------------------------------------------------------
+    # 波动率过滤验证
+    # ------------------------------------------------------------------
+    volatility = config.get("volatility", {})
+    _must_be_bool(volatility.get("atr_ratio_filter_enabled", False),
+                  "volatility.atr_ratio_filter_enabled")
+    for key in (
+        "long_atr_ratio_min",
+        "long_atr_ratio_max",
+        "short_atr_ratio_min",
+        "short_atr_ratio_max",
+    ):
+        _must_be_positive(volatility.get(key, 0), f"volatility.{key}")
+    if volatility.get("long_atr_ratio_min", 0) > volatility.get("long_atr_ratio_max", 0):
+        _fail("volatility.long_atr_ratio_min", "必须 <= volatility.long_atr_ratio_max")
+    if volatility.get("short_atr_ratio_min", 0) > volatility.get("short_atr_ratio_max", 0):
+        _fail("volatility.short_atr_ratio_min", "必须 <= volatility.short_atr_ratio_max")
 
     # ------------------------------------------------------------------
     # 风险验证
     # ------------------------------------------------------------------
     risk = config.get("risk", {})
 
+    _must_be_bool(risk.get("enable_long", True), "risk.enable_long")
+    _must_be_bool(risk.get("enable_short", True), "risk.enable_short")
     _must_be_positive(risk.get("fixed_lot_size", 0), "risk.fixed_lot_size")
     _must_be_positive(risk.get("risk_per_trade_pct", 0), "risk.risk_per_trade_pct")
     _must_be_positive(risk.get("min_lot_size", 0), "risk.min_lot_size")

@@ -352,7 +352,7 @@ def run_backtest(
 
     for i in range(n):
         # (a) 检查挂单买入止损是否成交
-        if pending_order is not None:
+        if pending_order is not None and position is None:
             if high[i] >= pending_order["price"]:
                 _open_pos(
                     direction="long",
@@ -436,6 +436,7 @@ def run_backtest(
                     "tp_price": sig.tp_price,
                 }
             elif sig.type == "short" and sig.entry_type == "market":
+                pending_order = None
                 _open_pos(
                     direction="short",
                     entry_price=_entry_fill_price(

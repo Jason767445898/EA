@@ -367,6 +367,513 @@ class TestShortSignalPsarBearishFlip:
         assert short_signals[0].entry_price == pytest.approx(close[3])
 
 
+class TestDirectionSignalSwitches:
+    """验证多空方向开关只影响对应方向信号。"""
+
+    def test_can_disable_long_signals(self) -> None:
+        cfg = _make_cfg(risk={"enable_long": False, "enable_short": True})
+        n = 8
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([np.nan, np.nan, 100.0, 101.0, 103.5, 105.5,
+                         107.0, 108.0], dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "long"]
+        assert [s for s in signals if s.type == "short"]
+
+    def test_can_disable_short_signals(self) -> None:
+        cfg = _make_cfg(risk={"enable_long": True, "enable_short": False})
+        n = 8
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
+                         105.0, 106.0, 107.0], dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([np.nan, np.nan, 100.0, 101.0, 103.5, 105.5,
+                         107.0, 108.0], dtype=np.float64)
+        macd_hist = np.zeros(n, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "long"]
+        assert not [s for s in signals if s.type == "short"]
+
+
+class TestLongMacdFilter:
+    """验证可选MACD多头过滤。"""
+
+    def test_long_signal_ignored_when_macd_histogram_below_threshold(self) -> None:
+        cfg = _make_cfg(macd={
+            "long_filter_enabled": True,
+            "long_histogram_min": 0.0,
+        })
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, -0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "long"]
+
+    def test_long_signal_allowed_when_macd_histogram_above_threshold(self) -> None:
+        cfg = _make_cfg(macd={
+            "long_filter_enabled": True,
+            "long_histogram_min": 0.0,
+        })
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, 0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "long"]
+
+    def test_long_signal_requires_consecutive_macd_histogram_bars(self) -> None:
+        cfg = _make_cfg(macd={
+            "long_filter_enabled": True,
+            "long_histogram_min": 0.0,
+            "long_histogram_min_bars": 3,
+        })
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
+                        dtype=np.float64)
+        macd_hist = np.array([0.1, 0.1, 0.1, -0.1, 0.1, 0.1],
+                             dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "long"]
+
+    def test_long_ema_filter_blocks_close_below_ema(self) -> None:
+        cfg = _make_cfg(trend={
+            "long_ema_filter_enabled": True,
+            "long_ema_period": 3,
+        })
+        n = 6
+        high = np.array([104.0, 105.0, 106.0, 107.0, 108.0, 109.0],
+                        dtype=np.float64)
+        low = high - 20.0
+        close = np.array([103.0, 103.0, 103.0, 90.0, 90.0, 90.0],
+                         dtype=np.float64)
+        psar = np.array([95.0, 96.0, 97.0, 106.0, 108.5, 109.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, 0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "long"]
+
+    def test_long_ema_filter_allows_close_above_ema(self) -> None:
+        cfg = _make_cfg(trend={
+            "long_ema_filter_enabled": True,
+            "long_ema_period": 3,
+        })
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 10.0
+        close = np.array([95.0, 95.0, 95.0, 103.5, 103.5, 103.5],
+                         dtype=np.float64)
+        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, 0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "long"]
+
+
+class TestShortMacdFilter:
+    """验证可选MACD空头过滤。"""
+
+    def test_short_signal_ignored_when_macd_histogram_above_threshold(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            macd={
+                "short_filter_enabled": True,
+                "short_histogram_max": 0.0,
+            },
+        )
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, 0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "short"]
+
+    def test_short_signal_allowed_when_macd_histogram_below_threshold(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            macd={
+                "short_filter_enabled": True,
+                "short_histogram_max": 0.0,
+            },
+        )
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, -0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "short"]
+
+    def test_short_signal_requires_consecutive_macd_histogram_bars(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            macd={
+                "short_filter_enabled": True,
+                "short_histogram_max": 0.0,
+                "short_histogram_max_bars": 3,
+            },
+        )
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 97.0, 105.0, 106.0, 107.0],
+                        dtype=np.float64)
+        macd_hist = np.array([-0.1, 0.1, -0.1, -0.1, -0.1, -0.1],
+                             dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "short"]
+
+    def test_short_ema_filter_blocks_close_above_ema(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            trend={
+                "short_ema_filter_enabled": True,
+                "short_ema_period": 3,
+            },
+        )
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 10.0
+        close = np.array([95.0, 95.0, 103.0, 103.0, 103.0, 103.0],
+                         dtype=np.float64)
+        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, -0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "short"]
+
+    def test_short_ema_filter_allows_close_below_ema(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            trend={
+                "short_ema_filter_enabled": True,
+                "short_ema_period": 3,
+            },
+        )
+        n = 6
+        high = np.array([104.0, 105.0, 106.0, 107.0, 108.0, 109.0],
+                        dtype=np.float64)
+        low = high - 20.0
+        close = np.array([103.0, 103.0, 90.0, 90.0, 90.0, 90.0],
+                         dtype=np.float64)
+        psar = np.array([95.0, 96.0, 108.0, 109.0, 110.0, 111.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, -0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "short"]
+
+
+class TestAtrRatioFilter:
+    """验证可选ATR ratio波动率过滤。"""
+
+    def test_long_signal_blocked_when_atr_ratio_outside_range(self) -> None:
+        cfg = _make_cfg(volatility={
+            "atr_ratio_filter_enabled": True,
+            "long_atr_ratio_min": 0.8,
+            "long_atr_ratio_max": 1.2,
+        })
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, 0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 1.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "long"]
+
+    def test_long_signal_allowed_when_atr_ratio_inside_range(self) -> None:
+        cfg = _make_cfg(volatility={
+            "atr_ratio_filter_enabled": True,
+            "long_atr_ratio_min": 0.8,
+            "long_atr_ratio_max": 1.2,
+        })
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, 0.1, dtype=np.float64)
+        atr_short = np.full(n, 1.0, dtype=np.float64)
+        atr_long = np.full(n, 1.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "long"]
+
+    def test_short_signal_blocked_when_atr_ratio_outside_range(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            volatility={
+                "atr_ratio_filter_enabled": True,
+                "short_atr_ratio_min": 0.8,
+                "short_atr_ratio_max": 1.2,
+            },
+        )
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, -0.1, dtype=np.float64)
+        atr_short = np.full(n, 0.5, dtype=np.float64)
+        atr_long = np.full(n, 1.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "short"]
+
+    def test_short_signal_allowed_when_atr_ratio_inside_range(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            volatility={
+                "atr_ratio_filter_enabled": True,
+                "short_atr_ratio_min": 0.8,
+                "short_atr_ratio_max": 1.2,
+            },
+        )
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 1.0
+        close = high - 0.5
+        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, -0.1, dtype=np.float64)
+        atr_short = np.full(n, 1.0, dtype=np.float64)
+        atr_long = np.full(n, 1.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "short"]
+
+
+class TestEmaDistanceFilter:
+    """验证可选EMA距离过滤。"""
+
+    def test_long_signal_blocked_when_close_too_far_below_ema(self) -> None:
+        cfg = _make_cfg(trend={
+            "ema_distance_filter_enabled": True,
+            "long_ema_period": 3,
+            "long_close_ema_distance_min": -5.0,
+            "long_close_ema_distance_max": 10.0,
+        })
+        n = 6
+        high = np.array([104.0, 105.0, 106.0, 107.0, 108.0, 109.0],
+                        dtype=np.float64)
+        low = high - 30.0
+        close = np.array([103.0, 103.0, 103.0, 80.0, 80.0, 80.0],
+                         dtype=np.float64)
+        psar = np.array([95.0, 96.0, 97.0, 106.0, 108.5, 109.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, 0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "long"]
+
+    def test_long_signal_allowed_when_close_ema_distance_inside_range(self) -> None:
+        cfg = _make_cfg(trend={
+            "ema_distance_filter_enabled": True,
+            "long_ema_period": 3,
+            "long_close_ema_distance_min": -10.0,
+            "long_close_ema_distance_max": 10.0,
+        })
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 10.0
+        close = np.array([95.0, 95.0, 95.0, 96.0, 96.0, 96.0],
+                         dtype=np.float64)
+        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, 0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "long"]
+
+    def test_short_signal_blocked_when_close_too_far_above_ema(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            trend={
+                "ema_distance_filter_enabled": True,
+                "short_ema_period": 3,
+                "short_close_ema_distance_min": -10.0,
+                "short_close_ema_distance_max": 5.0,
+            },
+        )
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 120.0, 121.0, 122.0],
+                        dtype=np.float64)
+        low = high - 10.0
+        close = np.array([95.0, 95.0, 118.0, 118.0, 118.0, 118.0],
+                         dtype=np.float64)
+        psar = np.array([95.0, 96.0, 104.0, 122.0, 123.0, 124.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, -0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert not [s for s in signals if s.type == "short"]
+
+    def test_short_signal_allowed_when_close_ema_distance_inside_range(self) -> None:
+        cfg = _make_cfg(
+            risk={"enable_long": False, "enable_short": True},
+            trend={
+                "ema_distance_filter_enabled": True,
+                "short_ema_period": 3,
+                "short_close_ema_distance_min": -10.0,
+                "short_close_ema_distance_max": 10.0,
+            },
+        )
+        n = 6
+        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
+                        dtype=np.float64)
+        low = high - 10.0
+        close = np.array([95.0, 95.0, 96.0, 96.0, 96.0, 96.0],
+                         dtype=np.float64)
+        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
+                        dtype=np.float64)
+        macd_hist = np.full(n, -0.1, dtype=np.float64)
+        atr_short = np.full(n, 2.0, dtype=np.float64)
+        atr_long = np.full(n, 5.0, dtype=np.float64)
+
+        signals = generate_signals(
+            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
+        )
+
+        assert [s for s in signals if s.type == "short"]
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 止损/止盈计算测试
 # ═══════════════════════════════════════════════════════════════════════════

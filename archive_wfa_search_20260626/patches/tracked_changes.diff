@@ -1,0 +1,1843 @@
+diff --git a/README.md b/README.md
+index 548a7a5..0a4b67f 100644
+--- a/README.md
++++ b/README.md
+@@ -122,7 +122,7 @@ pip install -r requirements.txt
+ 
+ ## 3. 参数优化
+ 
+-系统在 **13 维参数空间**中自动搜索最优策略配置。三种模式：
++系统在 **21 维参数空间**中自动搜索最优策略配置。三种模式：
+ 
+ ### Grid Search（网格搜索）
+ 
+diff --git a/config/default.yaml b/config/default.yaml
+index 8b62c9c..8754962 100644
+--- a/config/default.yaml
++++ b/config/default.yaml
+@@ -17,9 +17,35 @@ macd:
+   fast: 12 # Fast EMA period                                        12
+   slow: 26 # Slow EMA period                                        26
+   signal: 9 # Signal line period                                     9
++  long_filter_enabled: false # If true, long signals require MACD histogram above threshold
++  long_histogram_min: 0.0 # Minimum MACD histogram value for long signals when filter is enabled
++  long_histogram_min_bars: 1 # Required consecutive MACD histogram bars above threshold for long signals
++  short_filter_enabled: false # If true, short signals require MACD histogram below threshold
++  short_histogram_max: 0.0 # Maximum MACD histogram value for short signals when filter is enabled
++  short_histogram_max_bars: 1 # Required consecutive MACD histogram bars below threshold for short signals
++
++trend:
++  long_ema_filter_enabled: false # If true, long signals require close above the configured EMA
++  long_ema_period: 200 # EMA period used by the optional long trend filter
++  short_ema_filter_enabled: false # If true, short signals require close below the configured EMA
++  short_ema_period: 200 # EMA period used by the optional short trend filter
++  ema_distance_filter_enabled: false # If true, entries require close minus EMA inside direction-specific bounds
++  long_close_ema_distance_min: -50.0 # Minimum close-EMA distance for long signals when distance filter is enabled
++  long_close_ema_distance_max: 50.0 # Maximum close-EMA distance for long signals when distance filter is enabled
++  short_close_ema_distance_min: -50.0 # Minimum close-EMA distance for short signals when distance filter is enabled
++  short_close_ema_distance_max: 50.0 # Maximum close-EMA distance for short signals when distance filter is enabled
++
++volatility:
++  atr_ratio_filter_enabled: false # If true, entries require short ATR / long ATR inside direction-specific bounds
++  long_atr_ratio_min: 0.80 # Minimum ATR(short)/ATR(long) for long signals when volatility filter is enabled
++  long_atr_ratio_max: 1.30 # Maximum ATR(short)/ATR(long) for long signals when volatility filter is enabled
++  short_atr_ratio_min: 0.80 # Minimum ATR(short)/ATR(long) for short signals when volatility filter is enabled
++  short_atr_ratio_max: 1.30 # Maximum ATR(short)/ATR(long) for short signals when volatility filter is enabled
+ 
+ # Risk Management Parameters
+ risk:
++  enable_long: true # Whether to generate and trade long signals
++  enable_short: true # Whether to generate and trade short signals
+   short_fixed_trail_points: 200 # Fixed trailing stop distance for short positions (in points, 1 point = $0.01 for XAUUSD)  200
+   buy_stop_offset_points: 20 # Buy Stop pending order offset above signal bar's high (in points)  20
+   long_entry_price_mode: signal_high # Long Buy Stop base: signal_high or sar
+@@ -52,5 +78,3 @@ news_filter:
+       weekday: 4
+       start: "20:00"
+       end: "22:00"
+-
+-
+diff --git a/src/backtest.py b/src/backtest.py
+index a1c7e7e..6ee6328 100644
+--- a/src/backtest.py
++++ b/src/backtest.py
+@@ -352,7 +352,7 @@ def run_backtest(
+ 
+     for i in range(n):
+         # (a) 检查挂单买入止损是否成交
+-        if pending_order is not None:
++        if pending_order is not None and position is None:
+             if high[i] >= pending_order["price"]:
+                 _open_pos(
+                     direction="long",
+@@ -436,6 +436,7 @@ def run_backtest(
+                     "tp_price": sig.tp_price,
+                 }
+             elif sig.type == "short" and sig.entry_type == "market":
++                pending_order = None
+                 _open_pos(
+                     direction="short",
+                     entry_price=_entry_fill_price(
+diff --git a/src/config.py b/src/config.py
+index 5bf2fe9..a000075 100644
+--- a/src/config.py
++++ b/src/config.py
+@@ -34,8 +34,34 @@ DEFAULT_CONFIG: Dict[str, Any] = {
+         "fast": 12,
+         "slow": 26,
+         "signal": 9,
++        "long_filter_enabled": False,
++        "long_histogram_min": 0.0,
++        "long_histogram_min_bars": 1,
++        "short_filter_enabled": False,
++        "short_histogram_max": 0.0,
++        "short_histogram_max_bars": 1,
++    },
++    "trend": {
++        "long_ema_filter_enabled": False,
++        "long_ema_period": 200,
++        "short_ema_filter_enabled": False,
++        "short_ema_period": 200,
++        "ema_distance_filter_enabled": False,
++        "long_close_ema_distance_min": -50.0,
++        "long_close_ema_distance_max": 50.0,
++        "short_close_ema_distance_min": -50.0,
++        "short_close_ema_distance_max": 50.0,
++    },
++    "volatility": {
++        "atr_ratio_filter_enabled": False,
++        "long_atr_ratio_min": 0.80,
++        "long_atr_ratio_max": 1.30,
++        "short_atr_ratio_min": 0.80,
++        "short_atr_ratio_max": 1.30,
+     },
+     "risk": {
++        "enable_long": True,
++        "enable_short": True,
+         "short_fixed_trail_points": 200,
+         "buy_stop_offset_points": 20,
+         "long_entry_price_mode": "signal_high",
+@@ -150,12 +176,79 @@ def _validate_config(config: dict) -> None:
+     for int_key in ("fast", "slow", "signal"):
+         _must_be_positive(macd.get(int_key, 0), f"macd.{int_key}")
+         _must_be_int(macd.get(int_key, 0), f"macd.{int_key}")
++    _must_be_bool(macd.get("long_filter_enabled", False),
++                  "macd.long_filter_enabled")
++    _must_be_bool(macd.get("short_filter_enabled", False),
++                  "macd.short_filter_enabled")
++    if not isinstance(macd.get("long_histogram_min", 0.0), (int, float)):
++        _fail("macd.long_histogram_min", "必须是数字")
++    if not isinstance(macd.get("short_histogram_max", 0.0), (int, float)):
++        _fail("macd.short_histogram_max", "必须是数字")
++    _must_be_positive(macd.get("long_histogram_min_bars", 1),
++                      "macd.long_histogram_min_bars")
++    _must_be_int(macd.get("long_histogram_min_bars", 1),
++                 "macd.long_histogram_min_bars")
++    _must_be_positive(macd.get("short_histogram_max_bars", 1),
++                      "macd.short_histogram_max_bars")
++    _must_be_int(macd.get("short_histogram_max_bars", 1),
++                 "macd.short_histogram_max_bars")
++
++    # ------------------------------------------------------------------
++    # 趋势过滤验证
++    # ------------------------------------------------------------------
++    trend = config.get("trend", {})
++    _must_be_bool(trend.get("long_ema_filter_enabled", False),
++                  "trend.long_ema_filter_enabled")
++    _must_be_bool(trend.get("short_ema_filter_enabled", False),
++                  "trend.short_ema_filter_enabled")
++    _must_be_bool(trend.get("ema_distance_filter_enabled", False),
++                  "trend.ema_distance_filter_enabled")
++    _must_be_positive(trend.get("long_ema_period", 200),
++                      "trend.long_ema_period")
++    _must_be_int(trend.get("long_ema_period", 200),
++                 "trend.long_ema_period")
++    _must_be_positive(trend.get("short_ema_period", 200),
++                      "trend.short_ema_period")
++    _must_be_int(trend.get("short_ema_period", 200),
++                 "trend.short_ema_period")
++    for key in (
++        "long_close_ema_distance_min",
++        "long_close_ema_distance_max",
++        "short_close_ema_distance_min",
++        "short_close_ema_distance_max",
++    ):
++        if not isinstance(trend.get(key, 0.0), (int, float)):
++            _fail(f"trend.{key}", "必须是数字")
++    if trend.get("long_close_ema_distance_min", 0) > trend.get("long_close_ema_distance_max", 0):
++        _fail("trend.long_close_ema_distance_min", "必须 <= trend.long_close_ema_distance_max")
++    if trend.get("short_close_ema_distance_min", 0) > trend.get("short_close_ema_distance_max", 0):
++        _fail("trend.short_close_ema_distance_min", "必须 <= trend.short_close_ema_distance_max")
++
++    # ------------------------------------------------------------------
++    # 波动率过滤验证
++    # ------------------------------------------------------------------
++    volatility = config.get("volatility", {})
++    _must_be_bool(volatility.get("atr_ratio_filter_enabled", False),
++                  "volatility.atr_ratio_filter_enabled")
++    for key in (
++        "long_atr_ratio_min",
++        "long_atr_ratio_max",
++        "short_atr_ratio_min",
++        "short_atr_ratio_max",
++    ):
++        _must_be_positive(volatility.get(key, 0), f"volatility.{key}")
++    if volatility.get("long_atr_ratio_min", 0) > volatility.get("long_atr_ratio_max", 0):
++        _fail("volatility.long_atr_ratio_min", "必须 <= volatility.long_atr_ratio_max")
++    if volatility.get("short_atr_ratio_min", 0) > volatility.get("short_atr_ratio_max", 0):
++        _fail("volatility.short_atr_ratio_min", "必须 <= volatility.short_atr_ratio_max")
+ 
+     # ------------------------------------------------------------------
+     # 风险验证
+     # ------------------------------------------------------------------
+     risk = config.get("risk", {})
+ 
++    _must_be_bool(risk.get("enable_long", True), "risk.enable_long")
++    _must_be_bool(risk.get("enable_short", True), "risk.enable_short")
+     _must_be_positive(risk.get("fixed_lot_size", 0), "risk.fixed_lot_size")
+     _must_be_positive(risk.get("risk_per_trade_pct", 0), "risk.risk_per_trade_pct")
+     _must_be_positive(risk.get("min_lot_size", 0), "risk.min_lot_size")
+diff --git a/src/optimize_cli.py b/src/optimize_cli.py
+index a128e11..f44e447 100644
+--- a/src/optimize_cli.py
++++ b/src/optimize_cli.py
+@@ -59,11 +59,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+     # ── 优化控制 ──────────────────────────────────────────────────────
+     parser.add_argument(
+         "--algo",
+-        choices=["grid", "optuna", "both", "exhaustive"],
++        choices=["grid", "optuna", "both", "exhaustive", "wfa"],
+         default="both",
+         help=(
+             "搜索算法: grid=网格搜索, optuna=贝叶斯优化, "
+-            "both=先grid后optuna, exhaustive=穷举6阶段流水线 (默认: both)"
++            "both=先grid后optuna, exhaustive=穷举6阶段流水线, "
++            "wfa=WFA优先稳健性搜索 (默认: both)"
+         ),
+     )
+     parser.add_argument(
+@@ -183,6 +184,84 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+         default=100,
+         help="自动WFA门控: 最低OOS交易笔数 (默认: 100)",
+     )
++    parser.add_argument(
++        "--wfa-train-years",
++        type=int,
++        default=5,
++        help="WFA优先搜索: 训练窗口年数 (默认: 5)",
++    )
++    parser.add_argument(
++        "--wfa-test-years",
++        type=int,
++        default=1,
++        help="WFA优先搜索: 测试窗口年数 (默认: 1)",
++    )
++    parser.add_argument(
++        "--wfa-step-years",
++        type=int,
++        default=1,
++        help="WFA优先搜索: 滚动步长年数 (默认: 1)",
++    )
++    parser.add_argument(
++        "--wfa-min-wfe",
++        type=float,
++        default=0.6,
++        help="WFA优先搜索: 最低WFE门槛 (默认: 0.6)",
++    )
++    parser.add_argument(
++        "--wfa-min-psr",
++        type=float,
++        default=0.95,
++        help="WFA优先搜索: 最低PSR门槛 (默认: 0.95)",
++    )
++    parser.add_argument(
++        "--wfa-max-dsr-pvalue",
++        type=float,
++        default=0.05,
++        help="WFA优先搜索: 最高DSR p-value门槛 (默认: 0.05)",
++    )
++    parser.add_argument(
++        "--wfa-dsr-trials",
++        type=int,
++        default=100,
++        help="WFA优先搜索: DSR多重检验试验次数估计 (默认: 100)",
++    )
++    parser.add_argument(
++        "--wfa-min-stability",
++        type=float,
++        default=0.6,
++        help="WFA优先搜索: 最低参数稳定性门槛 (默认: 0.6)",
++    )
++    parser.add_argument(
++        "--wfa-min-window-sharpe",
++        type=float,
++        default=0.0,
++        help="WFA优先搜索: 每个窗口最低OOS Sharpe (默认: 0.0)",
++    )
++    parser.add_argument(
++        "--wfa-min-positive-window-ratio",
++        type=float,
++        default=1.0,
++        help="WFA优先搜索: OOS Sharpe为正的最低窗口比例 (默认: 1.0)",
++    )
++    parser.add_argument(
++        "--wfa-max-stability-neighbors",
++        type=int,
++        default=0,
++        help="WFA优先搜索: 参数扰动稳定性邻居数，0=跳过扰动 (默认: 0)",
++    )
++    parser.add_argument(
++        "--wfa-seed-config",
++        action="append",
++        default=[],
++        help="WFA优先搜索: 用作局部搜索中心的YAML配置，可重复传入",
++    )
++    parser.add_argument(
++        "--wfa-local-radius-steps",
++        type=int,
++        default=0,
++        help="WFA优先搜索: 围绕种子配置的局部扰动半径，按ParamSpec step计 (默认: 0)",
++    )
+ 
+     # ── 穷举搜索专用参数 ──────────────────────────────────────────────
+     parser.add_argument(
+@@ -400,6 +479,113 @@ def _cluster_diverse_candidates(
+     return selected
+ 
+ 
++def _run_wfa_search_pipeline(
++    args: argparse.Namespace,
++    config: dict,
++    data: dict,
++    specs: list,
++) -> int:
++    """运行 WFA 优先稳健性搜索。"""
++    from src.wfa_search import (
++        WFAFilterThresholds,
++        WFAFixedConfig,
++        params_from_config,
++        run_wfa_candidate_search,
++        save_wfa_search_results,
++        save_wfa_window_results,
++    )
++
++    thresholds = WFAFilterThresholds(
++        min_wfe=args.wfa_min_wfe,
++        min_window_oos_sharpe=args.wfa_min_window_sharpe,
++        min_positive_window_ratio=args.wfa_min_positive_window_ratio,
++        min_psr=args.wfa_min_psr,
++        max_dsr_pvalue=args.wfa_max_dsr_pvalue,
++        min_param_stability=args.wfa_min_stability,
++        min_trades_per_window=args.wf_min_oos_trades,
++    )
++    wfa_cfg = WFAFixedConfig(
++        train_years=args.wfa_train_years,
++        test_years=args.wfa_test_years,
++        step_years=args.wfa_step_years,
++        random_seed=42,
++        n_dsr_trials=max(args.wfa_dsr_trials, 2),
++        max_stability_neighbors=args.wfa_max_stability_neighbors,
++        thresholds=thresholds,
++    )
++
++    seed_params: list[dict[str, float]] = []
++    for seed_path in args.wfa_seed_config:
++        try:
++            seed_cfg = load_config(seed_path)
++            params = params_from_config(seed_cfg, specs)
++            if len(params) == len(specs):
++                seed_params.append(params)
++            else:
++                print(
++                    f"[WFA搜索] 跳过种子配置 {seed_path}: "
++                    f"只提取到 {len(params)}/{len(specs)} 个参数",
++                    file=sys.stderr,
++                )
++        except Exception as exc:
++            print(f"[WFA搜索] 种子配置加载失败 {seed_path}: {exc}", file=sys.stderr)
++
++    mode = "局部" if seed_params and args.wfa_local_radius_steps > 0 else "随机"
++    print(
++        f"[WFA搜索] {mode}采样 {args.trials} 组参数, "
++        f"窗口={args.wfa_train_years}y/{args.wfa_test_years}y/"
++        f"step{args.wfa_step_years}y, tiers={args.tiers}, "
++        f"seeds={len(seed_params)}, radius={args.wfa_local_radius_steps}",
++        file=sys.stderr,
++    )
++    results = run_wfa_candidate_search(
++        specs,
++        config,
++        data,
++        n_samples=args.trials,
++        wfa_config=wfa_cfg,
++        seed_params_list=seed_params,
++        local_radius_steps=args.wfa_local_radius_steps,
++        n_jobs=args.jobs,
++    )
++
++    csv_path = os.path.join(args.output, "wfa_candidates.csv")
++    save_wfa_search_results(results, csv_path)
++    print(f"[WFA搜索] 候选CSV → {os.path.abspath(csv_path)}", file=sys.stderr)
++
++    windows_path = os.path.join(args.output, "wfa_windows.csv")
++    save_wfa_window_results(results, windows_path)
++    print(f"[WFA搜索] 窗口CSV → {os.path.abspath(windows_path)}", file=sys.stderr)
++
++    passing = [r for r in results if r.all_four_pass]
++    candidate_source = passing if passing else results[:args.candidates]
++    candidate_dicts = [
++        {"params": r.params, "fitness": r.fitness}
++        for r in candidate_source[:args.candidates]
++    ]
++    if candidate_dicts:
++        live_dir = _save_yaml_candidates(candidate_dicts, config, args.output)
++        print(f"[WFA搜索] 候选YAML → {os.path.abspath(live_dir)}/", file=sys.stderr)
++
++    print("\n" + "=" * 72, file=sys.stderr)
++    print("  WFA优先搜索完成", file=sys.stderr)
++    print("=" * 72, file=sys.stderr)
++    print(
++        f"  总候选: {len(results)}  |  四层全通过: {len(passing)}",
++        file=sys.stderr,
++    )
++    for i, r in enumerate(results[: min(10, len(results))], start=1):
++        print(
++            f"  #{i} fitness={r.fitness:.4f} all4={r.all_four_pass} "
++            f"WFE={r.wfe:.4f} PSR={r.psr:.4f} "
++            f"DSR_p={r.dsr_pvalue:.4f} stability={r.param_stability:.4f} "
++            f"OOS_SR={r.oos_sharpe_mean:.4f}",
++            file=sys.stderr,
++        )
++    print("=" * 72, file=sys.stderr)
++    return 0
++
++
+ def _run_exhaustive_pipeline(
+     args: argparse.Namespace,
+     config: dict,
+@@ -727,6 +913,9 @@ def main(argv: list[str] | None = None) -> int:
+ 
+     storage = f"sqlite:///{db_path}"
+ 
++    if args.algo == "wfa":
++        return _run_wfa_search_pipeline(args, config, data, specs)
++
+     if args.algo == "exhaustive":
+         return _run_exhaustive_pipeline(args, config, data, tiers_set, storage)
+ 
+diff --git a/src/optimizer.py b/src/optimizer.py
+index df293a5..977af89 100644
+--- a/src/optimizer.py
++++ b/src/optimizer.py
+@@ -3,10 +3,10 @@
+ 
+ 提供参数规格定义、优化器配置、参数空间生成和交叉参数约束验证。
+ 设计为现有回测模块的**消费者** — 不修改 backtest / strategy / indicators。
+-预置13个可优化参数，按影响度分为3层（Tier 1/2/3），支持网格搜索和Optuna。
++预置25个可优化参数，按影响度分为3层（Tier 1/2/3），支持网格搜索和Optuna。
+ 
+ 用法:
+-    specs = create_param_specs()              # → list[ParamSpec] (13个)
++    specs = create_param_specs()              # → list[ParamSpec] (25个)
+     valid = validate_trial_params(trial_dict)  # → bool
+     vectors = generate_grid_vectors(specs, tier=1)  # → list[dict]
+ """
+@@ -86,15 +86,15 @@ class OptimizerConfig:
+ 
+ 
+ def create_param_specs(tiers: set[int] | None = None) -> list[ParamSpec]:
+-    """创建13个可优化参数的规格定义，按影响度分为3层，可按层级过滤。
++    """创建25个可优化参数的规格定义，按影响度分为3层，可按层级过滤。
+ 
+     Tier 1（高影响，5个） — 直接决定盈亏空间的核心参数。
+     Tier 2（中影响，5个） — 指标计算周期，影响信号质量。
+-    Tier 3（低影响，3个） — 微调参数，对最终结果影响较小。
++    Tier 3（低影响，15个） — 微调参数、MACD过滤强度和状态过滤边界。
+ 
+     参数:
+         tiers: 层级集合，如 ``{1, 2}`` 仅返回 Tier 1+2 参数。
+-               ``None``（默认）返回全部13个参数。
++               ``None``（默认）返回全部25个参数。
+ 
+     返回:
+         list[ParamSpec]: 按 tier 升序排列的参数规格列表；
+@@ -166,7 +166,7 @@ def create_param_specs(tiers: set[int] | None = None) -> list[ParamSpec]:
+         description="MACD信号线EMA周期 — 平滑柱状图的周期",
+     ))
+ 
+-    # ── Tier 3: 低影响参数 (3个) ──────────────────────────────────────
++    # ── Tier 3: 低影响参数 (15个) ──────────────────────────────────────
+     specs.append(ParamSpec(
+         name="atr.long_trail_multiplier",
+         kind="float",
+@@ -185,6 +185,78 @@ def create_param_specs(tiers: set[int] | None = None) -> list[ParamSpec]:
+         low=1, high=20, step=1, default=5, tier=3,
+         description="挂单过期K线数 — 未成交Buy Stop在N根K线后自动撤销",
+     ))
++    specs.append(ParamSpec(
++        name="macd.long_histogram_min",
++        kind="float",
++        low=-0.20, high=0.20, step=0.05, default=0.0, tier=3,
++        description="多头MACD柱状图最低阈值 — 仅在多头MACD过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="macd.long_histogram_min_bars",
++        kind="int",
++        low=1, high=5, step=1, default=1, tier=3,
++        description="多头MACD柱状图连续达标K线数 — 仅在多头MACD过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="macd.short_histogram_max",
++        kind="float",
++        low=-0.20, high=0.20, step=0.05, default=0.0, tier=3,
++        description="空头MACD柱状图最高阈值 — 仅在空头MACD过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="macd.short_histogram_max_bars",
++        kind="int",
++        low=1, high=5, step=1, default=1, tier=3,
++        description="空头MACD柱状图连续达标K线数 — 仅在空头MACD过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="volatility.long_atr_ratio_min",
++        kind="float",
++        low=0.70, high=1.10, step=0.05, default=0.80, tier=3,
++        description="多头短ATR/长ATR下界 — 仅在ATR ratio过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="volatility.long_atr_ratio_max",
++        kind="float",
++        low=0.90, high=1.50, step=0.05, default=1.30, tier=3,
++        description="多头短ATR/长ATR上界 — 仅在ATR ratio过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="volatility.short_atr_ratio_min",
++        kind="float",
++        low=0.70, high=1.10, step=0.05, default=0.80, tier=3,
++        description="空头短ATR/长ATR下界 — 仅在ATR ratio过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="volatility.short_atr_ratio_max",
++        kind="float",
++        low=0.90, high=1.50, step=0.05, default=1.30, tier=3,
++        description="空头短ATR/长ATR上界 — 仅在ATR ratio过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="trend.long_close_ema_distance_min",
++        kind="float",
++        low=-30.0, high=10.0, step=5.0, default=-50.0, tier=3,
++        description="多头 close-EMA 距离下界 — 仅在EMA距离过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="trend.long_close_ema_distance_max",
++        kind="float",
++        low=-5.0, high=30.0, step=5.0, default=50.0, tier=3,
++        description="多头 close-EMA 距离上界 — 仅在EMA距离过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="trend.short_close_ema_distance_min",
++        kind="float",
++        low=-30.0, high=10.0, step=5.0, default=-50.0, tier=3,
++        description="空头 close-EMA 距离下界 — 仅在EMA距离过滤开启时生效",
++    ))
++    specs.append(ParamSpec(
++        name="trend.short_close_ema_distance_max",
++        kind="float",
++        low=-5.0, high=30.0, step=5.0, default=50.0, tier=3,
++        description="空头 close-EMA 距离上界 — 仅在EMA距离过滤开启时生效",
++    ))
+ 
+     # ── 按层级过滤 ──────────────────────────────────────────
+     if tiers is not None:
+@@ -213,8 +285,19 @@ def validate_trial_params(params_dict: dict[str, float]) -> bool:
+     返回:
+         ``True`` 如果所有约束通过，否则 ``False``。
+     """
+-    # ── 所有参数必须为正 ──────────────────────────────────
++    signed_thresholds = {
++        "macd.long_histogram_min",
++        "macd.short_histogram_max",
++        "trend.long_close_ema_distance_min",
++        "trend.long_close_ema_distance_max",
++        "trend.short_close_ema_distance_min",
++        "trend.short_close_ema_distance_max",
++    }
++
++    # ── 除MACD柱状图阈值外，所有参数必须为正 ───────────────
+     for name, value in params_dict.items():
++        if name in signed_thresholds:
++            continue
+         if value <= 0:
+             return False
+ 
+@@ -232,6 +315,32 @@ def validate_trial_params(params_dict: dict[str, float]) -> bool:
+         if macd_fast >= macd_slow:
+             return False
+ 
++    # ── ATR ratio 下界必须不大于上界 ─────────────────────
++    long_atr_min = params_dict.get("volatility.long_atr_ratio_min")
++    long_atr_max = params_dict.get("volatility.long_atr_ratio_max")
++    if long_atr_min is not None and long_atr_max is not None:
++        if long_atr_min > long_atr_max:
++            return False
++
++    short_atr_min = params_dict.get("volatility.short_atr_ratio_min")
++    short_atr_max = params_dict.get("volatility.short_atr_ratio_max")
++    if short_atr_min is not None and short_atr_max is not None:
++        if short_atr_min > short_atr_max:
++            return False
++
++    # ── EMA distance 下界必须不大于上界 ───────────────────
++    long_dist_min = params_dict.get("trend.long_close_ema_distance_min")
++    long_dist_max = params_dict.get("trend.long_close_ema_distance_max")
++    if long_dist_min is not None and long_dist_max is not None:
++        if long_dist_min > long_dist_max:
++            return False
++
++    short_dist_min = params_dict.get("trend.short_close_ema_distance_min")
++    short_dist_max = params_dict.get("trend.short_close_ema_distance_max")
++    if short_dist_min is not None and short_dist_max is not None:
++        if short_dist_min > short_dist_max:
++            return False
++
+     return True
+ 
+ 
+@@ -1461,7 +1570,7 @@ def run_grid_search(
+ 
+ 
+ # ---------------------------------------------------------------------------
+-# T5: Optuna贝叶斯优化 — 智能采样13维参数空间
++# T5: Optuna贝叶斯优化 — 智能采样25维参数空间
+ # ---------------------------------------------------------------------------
+ 
+ 
+@@ -1477,7 +1586,7 @@ def run_optuna_study(
+     verbose: bool = True,
+     validate_data: dict[str, np.ndarray] | None = None,
+ ) -> list[dict]:
+-    """Optuna TPESampler贝叶斯优化 — 智能采样13维参数空间。
++    """Optuna TPESampler贝叶斯优化 — 智能采样25维参数空间。
+ 
+     使用 Optuna 的 TPE（Tree-structured Parzen Estimator）采样器
+     对参数空间进行贝叶斯优化，相比网格搜索效率更高。
+diff --git a/src/strategy.py b/src/strategy.py
+index 525a08a..6dd51f5 100644
+--- a/src/strategy.py
++++ b/src/strategy.py
+@@ -22,6 +22,8 @@ from dataclasses import dataclass
+ 
+ import numpy as np
+ 
++from src.indicators import calc_ema
++
+ # ---------------------------------------------------------------------------
+ # 数据类型
+ # ---------------------------------------------------------------------------
+@@ -103,43 +105,125 @@ def generate_signals(
+     offset_pts = config["risk"]["buy_stop_offset_points"]
+     offset_dollar = offset_pts * 0.01  # XAUUSD 1点 = $0.01
+     long_entry_mode = config["risk"].get("long_entry_price_mode", "signal_high")
++    enable_long = config["risk"].get("enable_long", True)
++    enable_short = config["risk"].get("enable_short", True)
++    long_macd_filter = config["macd"].get("long_filter_enabled", False)
++    long_macd_min = float(config["macd"].get("long_histogram_min", 0.0))
++    long_macd_min_bars = int(config["macd"].get("long_histogram_min_bars", 1))
++    short_macd_filter = config["macd"].get("short_filter_enabled", False)
++    short_macd_max = float(config["macd"].get("short_histogram_max", 0.0))
++    short_macd_max_bars = int(config["macd"].get("short_histogram_max_bars", 1))
++    trend_config = config.get("trend", {})
++    long_ema_filter = trend_config.get("long_ema_filter_enabled", False)
++    short_ema_filter = trend_config.get("short_ema_filter_enabled", False)
++    ema_distance_filter = trend_config.get("ema_distance_filter_enabled", False)
++    long_distance_min = float(trend_config.get("long_close_ema_distance_min", -float("inf")))
++    long_distance_max = float(trend_config.get("long_close_ema_distance_max", float("inf")))
++    short_distance_min = float(trend_config.get("short_close_ema_distance_min", -float("inf")))
++    short_distance_max = float(trend_config.get("short_close_ema_distance_max", float("inf")))
++    long_ema = None
++    short_ema = None
++    if long_ema_filter or ema_distance_filter:
++        long_ema = calc_ema(close, int(trend_config.get("long_ema_period", 200)))
++    if short_ema_filter or ema_distance_filter:
++        short_ema = calc_ema(close, int(trend_config.get("short_ema_period", 200)))
++    volatility_config = config.get("volatility", {})
++    atr_ratio_filter = volatility_config.get("atr_ratio_filter_enabled", False)
++    long_atr_ratio_min = float(volatility_config.get("long_atr_ratio_min", 0.0))
++    long_atr_ratio_max = float(volatility_config.get("long_atr_ratio_max", float("inf")))
++    short_atr_ratio_min = float(volatility_config.get("short_atr_ratio_min", 0.0))
++    short_atr_ratio_max = float(volatility_config.get("short_atr_ratio_max", float("inf")))
+ 
+     n = len(high)
+     signals: list[Signal] = []
+ 
+     # 从第2根K线开始遍历 — PSAR多头条件需要 ``high[i-2]``。
+-    for i in range(2, n):
+-        # ── 跳过任一所需指标为NaN的K线 ──────────────
+-        if _any_nan(psar[i], psar[i - 1], atr_short[i], atr_long[i]):
+-            continue
+-
+-        # ── 多头：PSAR上穿前一根K线高点 ───────────────
+-        if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
+-            entry_base = psar[i] if long_entry_mode == "sar" else high[i]
+-            entry_price = entry_base + offset_dollar
+-            sl_price = entry_price - atr_short[i] * sl_mult
+-            tp_price = entry_price + atr_long[i] * tp_mult
+-
+-            signals.append(Signal(
+-                type="long",
+-                bar_index=i,
+-                entry_type="buy_stop",
+-                entry_price=entry_price,
+-                sl_price=sl_price,
+-                tp_price=tp_price,
+-            ))
++    if enable_long:
++        for i in range(2, n):
++            # ── 跳过任一所需指标为NaN的K线 ──────────────
++            required_values = [psar[i], psar[i - 1], atr_short[i], atr_long[i]]
++            if long_macd_filter:
++                start_idx = i - long_macd_min_bars + 1
++                if start_idx < 0:
++                    continue
++                required_values.extend(macd_histogram[start_idx:i + 1])
++            if long_ema_filter or ema_distance_filter:
++                required_values.extend([close[i], long_ema[i]])
++            if _any_nan(*required_values):
++                continue
++
++            # ── 多头：PSAR上穿前一根K线高点 ───────────────
++            if psar[i] > high[i - 1] and psar[i - 1] <= high[i - 2]:
++                if (
++                    atr_ratio_filter
++                    and not _atr_ratio_in_range(
++                        atr_short[i],
++                        atr_long[i],
++                        long_atr_ratio_min,
++                        long_atr_ratio_max,
++                    )
++                ):
++                    continue
++                if (
++                    long_macd_filter
++                    and not _macd_histogram_window_passes(
++                        macd_histogram,
++                        i,
++                        long_macd_min,
++                        long_macd_min_bars,
++                    )
++                ):
++                    continue
++                if long_ema_filter and close[i] <= long_ema[i]:
++                    continue
++                if (
++                    ema_distance_filter
++                    and not _ema_distance_in_range(
++                        close[i],
++                        long_ema[i],
++                        long_distance_min,
++                        long_distance_max,
++                    )
++                ):
++                    continue
++                entry_base = psar[i] if long_entry_mode == "sar" else high[i]
++                entry_price = entry_base + offset_dollar
++                sl_price = entry_price - atr_short[i] * sl_mult
++                tp_price = entry_price + atr_long[i] * tp_mult
++
++                signals.append(Signal(
++                    type="long",
++                    bar_index=i,
++                    entry_type="buy_stop",
++                    entry_price=entry_price,
++                    sl_price=sl_price,
++                    tp_price=tp_price,
++                ))
+ 
+     # 生成空头信号 — PSAR看跌翻转检测（独立遍历）
+-    short_signals = _generate_short_signals_psar(
+-        high=high,
+-        close=close,
+-        psar=psar,
+-        atr_short=atr_short,
+-        atr_long=atr_long,
+-        sl_mult=sl_mult,
+-        tp_mult=tp_mult,
+-    )
+-    signals.extend(short_signals)
++    if enable_short:
++        short_signals = _generate_short_signals_psar(
++            high=high,
++            close=close,
++            psar=psar,
++            atr_short=atr_short,
++            atr_long=atr_long,
++            sl_mult=sl_mult,
++            tp_mult=tp_mult,
++            macd_histogram=macd_histogram,
++            short_macd_filter=short_macd_filter,
++            short_macd_max=short_macd_max,
++            short_macd_max_bars=short_macd_max_bars,
++            short_ema=short_ema,
++            short_ema_filter=short_ema_filter,
++            ema_distance_filter=ema_distance_filter,
++            short_distance_min=short_distance_min,
++            short_distance_max=short_distance_max,
++            atr_ratio_filter=atr_ratio_filter,
++            short_atr_ratio_min=short_atr_ratio_min,
++            short_atr_ratio_max=short_atr_ratio_max,
++        )
++        signals.extend(short_signals)
+     return signals
+ 
+ 
+@@ -220,6 +304,18 @@ def _generate_short_signals_psar(
+     atr_long: np.ndarray,
+     sl_mult: float,
+     tp_mult: float,
++    macd_histogram: np.ndarray,
++    short_macd_filter: bool,
++    short_macd_max: float,
++    short_macd_max_bars: int,
++    short_ema: np.ndarray | None,
++    short_ema_filter: bool,
++    ema_distance_filter: bool,
++    short_distance_min: float,
++    short_distance_max: float,
++    atr_ratio_filter: bool,
++    short_atr_ratio_min: float,
++    short_atr_ratio_max: float,
+ ) -> list[Signal]:
+     """为PSAR看跌翻转生成空头信号。
+ 
+@@ -246,10 +342,51 @@ def _generate_short_signals_psar(
+     signals: list[Signal] = []
+ 
+     for i in range(1, n):
+-        if _any_nan(psar[i], psar[i - 1], atr_short[i], atr_long[i]):
++        required_values = [psar[i], psar[i - 1], atr_short[i], atr_long[i]]
++        if short_macd_filter:
++            start_idx = i - short_macd_max_bars + 1
++            if start_idx < 0:
++                continue
++            required_values.extend(macd_histogram[start_idx:i + 1])
++        if (short_ema_filter or ema_distance_filter) and short_ema is not None:
++            required_values.extend([close[i], short_ema[i]])
++        if _any_nan(*required_values):
+             continue
+ 
+         if psar[i] > high[i] and psar[i - 1] < high[i - 1]:
++            if (
++                atr_ratio_filter
++                and not _atr_ratio_in_range(
++                    atr_short[i],
++                    atr_long[i],
++                    short_atr_ratio_min,
++                    short_atr_ratio_max,
++                )
++            ):
++                continue
++            if (
++                short_macd_filter
++                and not _macd_histogram_window_below(
++                    macd_histogram,
++                    i,
++                    short_macd_max,
++                    short_macd_max_bars,
++                )
++            ):
++                continue
++            if short_ema_filter and short_ema is not None and close[i] >= short_ema[i]:
++                continue
++            if (
++                ema_distance_filter
++                and short_ema is not None
++                and not _ema_distance_in_range(
++                    close[i],
++                    short_ema[i],
++                    short_distance_min,
++                    short_distance_max,
++                )
++            ):
++                continue
+             entry_price = close[i]
+             sl_price = entry_price + atr_short[i] * sl_mult
+             tp_price = entry_price - atr_long[i] * tp_mult
+@@ -269,3 +406,57 @@ def _generate_short_signals_psar(
+ def _any_nan(*values: float) -> bool:
+     """如果任一*values*为NaN，返回``True``。"""
+     return any(np.isnan(v) for v in values)
++
++
++def _macd_histogram_window_passes(
++    histogram: np.ndarray,
++    end_index: int,
++    minimum: float,
++    bars: int,
++) -> bool:
++    """检查多头MACD动量过滤窗口是否全部高于阈值。"""
++    start_index = end_index - bars + 1
++    if start_index < 0:
++        return False
++    return bool(np.all(histogram[start_index:end_index + 1] > minimum))
++
++
++def _macd_histogram_window_below(
++    histogram: np.ndarray,
++    end_index: int,
++    maximum: float,
++    bars: int,
++) -> bool:
++    """检查空头MACD动量过滤窗口是否全部低于阈值。"""
++    start_index = end_index - bars + 1
++    if start_index < 0:
++        return False
++    return bool(np.all(histogram[start_index:end_index + 1] < maximum))
++
++
++def _atr_ratio_in_range(
++    atr_short_value: float,
++    atr_long_value: float,
++    minimum: float,
++    maximum: float,
++) -> bool:
++    """检查短ATR/长ATR是否落在指定区间。"""
++    if np.isnan(atr_short_value) or np.isnan(atr_long_value):
++        return False
++    if atr_long_value <= 0:
++        return False
++    ratio = atr_short_value / atr_long_value
++    return minimum <= ratio <= maximum
++
++
++def _ema_distance_in_range(
++    close_value: float,
++    ema_value: float,
++    minimum: float,
++    maximum: float,
++) -> bool:
++    """检查 close-EMA 是否落在指定区间。"""
++    if np.isnan(close_value) or np.isnan(ema_value):
++        return False
++    distance = close_value - ema_value
++    return minimum <= distance <= maximum
+diff --git a/tests/test_backtest.py b/tests/test_backtest.py
+index 7a2f638..084ef1d 100644
+--- a/tests/test_backtest.py
++++ b/tests/test_backtest.py
+@@ -674,6 +674,32 @@ class TestSinglePositionConstraint:
+         assert len(result.trades) == 1
+         assert result.trades[0].direction == "short"
+ 
++    def test_pending_long_does_not_override_open_short(self) -> None:
++        cfg = _make_cfg(risk={
++            "fixed_lot_size": 0.1,
++            "pending_order_expiry_bars": 5,
++        })
++
++        n = 8
++        high = np.array([100.0, 100.0, 100.0, 105.0,
++                         105.0, 105.0, 105.0, 105.0], dtype=np.float64)
++        low = np.full(n, 95.0, dtype=np.float64)
++        close = np.full(n, 100.0, dtype=np.float64)
++        data = _make_data(n, high=high, low=low, close=close)
++
++        sigs = [
++            # Creates a pending long at bar 2, but it is not filled yet.
++            _sig_long(idx=1, entry=104.0, sl=50.0, tp=200.0),
++            # Opens a short at bar 3 before the old pending long can fill.
++            _sig_short(idx=2, entry=100.0, sl=200.0, tp=0.0),
++        ]
++
++        result = run_backtest(data, sigs, cfg)
++
++        assert len(result.trades) == 1
++        assert result.trades[0].direction == "short"
++        assert result.trades[0].entry_bar == 3
++
+ 
+ # ═══════════════════════════════════════════════════════════════════════════
+ # 10 — 盈亏计算正确性
+diff --git a/tests/test_config.py b/tests/test_config.py
+index 10b7374..e35fce3 100644
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -26,7 +26,7 @@ class TestLoadDefaultConfig:
+     顶级键都存在。"""
+ 
+     def test_top_level_keys(self, default_cfg: dict) -> None:
+-        expected = {"atr", "psar", "macd", "risk"}
++        expected = {"atr", "psar", "macd", "risk", "volatility"}
+         assert expected.issubset(default_cfg.keys()), (
+             f"Missing top-level keys. Got: {set(default_cfg.keys())}"
+         )
+@@ -40,10 +40,33 @@ class TestLoadDefaultConfig:
+         assert {"step", "maximum"}.issubset(default_cfg["psar"].keys())
+ 
+     def test_macd_has_all_params(self, default_cfg: dict) -> None:
+-        assert {"fast", "slow", "signal"}.issubset(default_cfg["macd"].keys())
++        assert {
++            "fast", "slow", "signal",
++            "long_filter_enabled", "long_histogram_min",
++            "long_histogram_min_bars",
++            "short_filter_enabled", "short_histogram_max",
++            "short_histogram_max_bars",
++        }.issubset(default_cfg["macd"].keys())
++
++    def test_trend_has_all_params(self, default_cfg: dict) -> None:
++        assert {
++            "long_ema_filter_enabled", "long_ema_period",
++            "short_ema_filter_enabled", "short_ema_period",
++            "ema_distance_filter_enabled",
++            "long_close_ema_distance_min", "long_close_ema_distance_max",
++            "short_close_ema_distance_min", "short_close_ema_distance_max",
++        }.issubset(default_cfg["trend"].keys())
++
++    def test_volatility_has_all_params(self, default_cfg: dict) -> None:
++        assert {
++            "atr_ratio_filter_enabled",
++            "long_atr_ratio_min", "long_atr_ratio_max",
++            "short_atr_ratio_min", "short_atr_ratio_max",
++        }.issubset(default_cfg["volatility"].keys())
+ 
+     def test_risk_has_all_params(self, default_cfg: dict) -> None:
+-        risk_keys = {"short_fixed_trail_points", "buy_stop_offset_points",
++        risk_keys = {"enable_long", "enable_short",
++                     "short_fixed_trail_points", "buy_stop_offset_points",
+                      "fixed_lot_size", "allow_hedging", "allow_pyramiding",
+                      "pending_order_expiry_bars"}
+         assert risk_keys.issubset(default_cfg["risk"].keys())
+@@ -65,6 +88,38 @@ class TestDefaultValuesCorrect:
+     def test_macd_fast(self, default_cfg: dict) -> None:
+         assert default_cfg["macd"]["fast"] == 12
+ 
++    def test_long_macd_filter_disabled_by_default(self, default_cfg: dict) -> None:
++        assert default_cfg["macd"]["long_filter_enabled"] is False
++        assert default_cfg["macd"]["long_histogram_min"] == 0.0
++        assert default_cfg["macd"]["long_histogram_min_bars"] == 1
++
++    def test_long_trend_filter_disabled_by_default(self, default_cfg: dict) -> None:
++        assert default_cfg["trend"]["long_ema_filter_enabled"] is False
++        assert default_cfg["trend"]["long_ema_period"] == 200
++
++    def test_short_macd_filter_disabled_by_default(self, default_cfg: dict) -> None:
++        assert default_cfg["macd"]["short_filter_enabled"] is False
++        assert default_cfg["macd"]["short_histogram_max"] == 0.0
++        assert default_cfg["macd"]["short_histogram_max_bars"] == 1
++
++    def test_short_trend_filter_disabled_by_default(self, default_cfg: dict) -> None:
++        assert default_cfg["trend"]["short_ema_filter_enabled"] is False
++        assert default_cfg["trend"]["short_ema_period"] == 200
++
++    def test_ema_distance_filter_disabled_by_default(self, default_cfg: dict) -> None:
++        assert default_cfg["trend"]["ema_distance_filter_enabled"] is False
++        assert default_cfg["trend"]["long_close_ema_distance_min"] == -50.0
++        assert default_cfg["trend"]["long_close_ema_distance_max"] == 50.0
++        assert default_cfg["trend"]["short_close_ema_distance_min"] == -50.0
++        assert default_cfg["trend"]["short_close_ema_distance_max"] == 50.0
++
++    def test_atr_ratio_filter_disabled_by_default(self, default_cfg: dict) -> None:
++        assert default_cfg["volatility"]["atr_ratio_filter_enabled"] is False
++        assert default_cfg["volatility"]["long_atr_ratio_min"] == 0.80
++        assert default_cfg["volatility"]["long_atr_ratio_max"] == 1.30
++        assert default_cfg["volatility"]["short_atr_ratio_min"] == 0.80
++        assert default_cfg["volatility"]["short_atr_ratio_max"] == 1.30
++
+     def test_risk_fixed_lot_size(self, default_cfg: dict) -> None:
+         assert default_cfg["risk"]["fixed_lot_size"] == 0.1
+ 
+@@ -77,6 +132,10 @@ class TestDefaultValuesCorrect:
+     def test_risk_pending_expiry(self, default_cfg: dict) -> None:
+         assert default_cfg["risk"]["pending_order_expiry_bars"] == 5
+ 
++    def test_direction_flags_enabled_by_default(self, default_cfg: dict) -> None:
++        assert default_cfg["risk"]["enable_long"] is True
++        assert default_cfg["risk"]["enable_short"] is True
++
+ 
+ # ---------------------------------------------------------------------------
+ # 缺失键合并（部分配置继承默认值）
+diff --git a/tests/test_optimizer.py b/tests/test_optimizer.py
+index 89d5139..f94ad57 100644
+--- a/tests/test_optimizer.py
++++ b/tests/test_optimizer.py
+@@ -45,7 +45,7 @@ from src.optimizer import (
+ 
+ @pytest.fixture(scope="module")
+ def specs() -> list[ParamSpec]:
+-    """返回13个预定义参数规格。"""
++    """返回25个预定义参数规格。"""
+     return create_param_specs()
+ 
+ 
+@@ -80,18 +80,18 @@ def mock_trade() -> Trade:
+ class TestParamSpec:
+     """验证create_param_specs返回的参数规格结构。"""
+ 
+-    def test_create_param_specs_returns_13(self, specs: list[ParamSpec]) -> None:
+-        """总参数数应为13个。"""
+-        assert len(specs) == 13
++    def test_create_param_specs_returns_25(self, specs: list[ParamSpec]) -> None:
++        """总参数数应为25个。"""
++        assert len(specs) == 25
+ 
+     def test_tiers_are_correct(self, specs: list[ParamSpec]) -> None:
+-        """三层分布应为5/5/3。"""
++        """三层分布应为5/5/15。"""
+         tier1 = [s for s in specs if s.tier == 1]
+         tier2 = [s for s in specs if s.tier == 2]
+         tier3 = [s for s in specs if s.tier == 3]
+         assert len(tier1) == 5, f"Tier1应为5，实际{len(tier1)}"
+         assert len(tier2) == 5, f"Tier2应为5，实际{len(tier2)}"
+-        assert len(tier3) == 3, f"Tier3应为3，实际{len(tier3)}"
++        assert len(tier3) == 15, f"Tier3应为15，实际{len(tier3)}"
+ 
+     def test_all_fields_present(self, specs: list[ParamSpec]) -> None:
+         """每个ParamSpec必须包含所有必需字段。"""
+@@ -146,7 +146,7 @@ class TestOptimizerConfig:
+         assert cfg.n_jobs == 2
+         assert cfg.algo == "grid"
+         assert cfg.study_name == "test_study"
+-        assert len(cfg.params) == 13
++        assert len(cfg.params) == 25
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -197,6 +197,52 @@ class TestValidateTrialParams:
+         params = {"macd.fast": 20, "macd.slow": 20}
+         assert validate_trial_params(params) is False
+ 
++    def test_macd_histogram_thresholds_allow_zero_or_negative(self) -> None:
++        """MACD柱状图阈值可以为0或负数。"""
++        params = {
++            "macd.long_histogram_min": 0.0,
++            "macd.short_histogram_max": -0.05,
++            "macd.long_histogram_min_bars": 3,
++            "macd.short_histogram_max_bars": 3,
++        }
++        assert validate_trial_params(params) is True
++
++    def test_atr_ratio_min_greater_than_max_fails(self) -> None:
++        """ATR ratio下界大于上界应返回False。"""
++        params = {
++            "volatility.long_atr_ratio_min": 1.2,
++            "volatility.long_atr_ratio_max": 1.0,
++        }
++        assert validate_trial_params(params) is False
++
++    def test_atr_ratio_valid_bounds_pass(self) -> None:
++        """ATR ratio上下界合法应返回True。"""
++        params = {
++            "volatility.long_atr_ratio_min": 0.8,
++            "volatility.long_atr_ratio_max": 1.2,
++            "volatility.short_atr_ratio_min": 0.8,
++            "volatility.short_atr_ratio_max": 1.3,
++        }
++        assert validate_trial_params(params) is True
++
++    def test_ema_distance_bounds_allow_negative_values(self) -> None:
++        """EMA距离边界允许负数。"""
++        params = {
++            "trend.long_close_ema_distance_min": -15.0,
++            "trend.long_close_ema_distance_max": 10.0,
++            "trend.short_close_ema_distance_min": -10.0,
++            "trend.short_close_ema_distance_max": 20.0,
++        }
++        assert validate_trial_params(params) is True
++
++    def test_ema_distance_min_greater_than_max_fails(self) -> None:
++        """EMA距离下界大于上界应返回False。"""
++        params = {
++            "trend.short_close_ema_distance_min": 10.0,
++            "trend.short_close_ema_distance_max": -5.0,
++        }
++        assert validate_trial_params(params) is False
++
+     def test_partial_params_pass_without_conflict(self) -> None:
+         """仅传入部分参数（不包含冲突对）应返回True。"""
+         params = {"atr.sl_multiplier": 2.0, "risk.short_fixed_trail_points": 150.0}
+@@ -711,7 +757,7 @@ class TestIntegrationOptimizePipeline:
+     ) -> None:
+         """完整管道：参数规格→向量生成→评估→评分→排序。"""
+         # 1. 参数规格
+-        assert len(specs) == 13
++        assert len(specs) == 25
+ 
+         # 2. 使用精简参数生成小规模网格向量（避免123k全量生成）
+         tiny_specs = [
+diff --git a/tests/test_strategy.py b/tests/test_strategy.py
+index f03946d..f9aa599 100644
+--- a/tests/test_strategy.py
++++ b/tests/test_strategy.py
+@@ -367,6 +367,513 @@ class TestShortSignalPsarBearishFlip:
+         assert short_signals[0].entry_price == pytest.approx(close[3])
+ 
+ 
++class TestDirectionSignalSwitches:
++    """验证多空方向开关只影响对应方向信号。"""
++
++    def test_can_disable_long_signals(self) -> None:
++        cfg = _make_cfg(risk={"enable_long": False, "enable_short": True})
++        n = 8
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
++                         105.0, 106.0, 107.0], dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([np.nan, np.nan, 100.0, 101.0, 103.5, 105.5,
++                         107.0, 108.0], dtype=np.float64)
++        macd_hist = np.zeros(n, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "long"]
++        assert [s for s in signals if s.type == "short"]
++
++    def test_can_disable_short_signals(self) -> None:
++        cfg = _make_cfg(risk={"enable_long": True, "enable_short": False})
++        n = 8
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0,
++                         105.0, 106.0, 107.0], dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([np.nan, np.nan, 100.0, 101.0, 103.5, 105.5,
++                         107.0, 108.0], dtype=np.float64)
++        macd_hist = np.zeros(n, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "long"]
++        assert not [s for s in signals if s.type == "short"]
++
++
++class TestLongMacdFilter:
++    """验证可选MACD多头过滤。"""
++
++    def test_long_signal_ignored_when_macd_histogram_below_threshold(self) -> None:
++        cfg = _make_cfg(macd={
++            "long_filter_enabled": True,
++            "long_histogram_min": 0.0,
++        })
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, -0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "long"]
++
++    def test_long_signal_allowed_when_macd_histogram_above_threshold(self) -> None:
++        cfg = _make_cfg(macd={
++            "long_filter_enabled": True,
++            "long_histogram_min": 0.0,
++        })
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, 0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "long"]
++
++    def test_long_signal_requires_consecutive_macd_histogram_bars(self) -> None:
++        cfg = _make_cfg(macd={
++            "long_filter_enabled": True,
++            "long_histogram_min": 0.0,
++            "long_histogram_min_bars": 3,
++        })
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
++                        dtype=np.float64)
++        macd_hist = np.array([0.1, 0.1, 0.1, -0.1, 0.1, 0.1],
++                             dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "long"]
++
++    def test_long_ema_filter_blocks_close_below_ema(self) -> None:
++        cfg = _make_cfg(trend={
++            "long_ema_filter_enabled": True,
++            "long_ema_period": 3,
++        })
++        n = 6
++        high = np.array([104.0, 105.0, 106.0, 107.0, 108.0, 109.0],
++                        dtype=np.float64)
++        low = high - 20.0
++        close = np.array([103.0, 103.0, 103.0, 90.0, 90.0, 90.0],
++                         dtype=np.float64)
++        psar = np.array([95.0, 96.0, 97.0, 106.0, 108.5, 109.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, 0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "long"]
++
++    def test_long_ema_filter_allows_close_above_ema(self) -> None:
++        cfg = _make_cfg(trend={
++            "long_ema_filter_enabled": True,
++            "long_ema_period": 3,
++        })
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 10.0
++        close = np.array([95.0, 95.0, 95.0, 103.5, 103.5, 103.5],
++                         dtype=np.float64)
++        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, 0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "long"]
++
++
++class TestShortMacdFilter:
++    """验证可选MACD空头过滤。"""
++
++    def test_short_signal_ignored_when_macd_histogram_above_threshold(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            macd={
++                "short_filter_enabled": True,
++                "short_histogram_max": 0.0,
++            },
++        )
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, 0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "short"]
++
++    def test_short_signal_allowed_when_macd_histogram_below_threshold(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            macd={
++                "short_filter_enabled": True,
++                "short_histogram_max": 0.0,
++            },
++        )
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, -0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "short"]
++
++    def test_short_signal_requires_consecutive_macd_histogram_bars(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            macd={
++                "short_filter_enabled": True,
++                "short_histogram_max": 0.0,
++                "short_histogram_max_bars": 3,
++            },
++        )
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 97.0, 105.0, 106.0, 107.0],
++                        dtype=np.float64)
++        macd_hist = np.array([-0.1, 0.1, -0.1, -0.1, -0.1, -0.1],
++                             dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "short"]
++
++    def test_short_ema_filter_blocks_close_above_ema(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            trend={
++                "short_ema_filter_enabled": True,
++                "short_ema_period": 3,
++            },
++        )
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 10.0
++        close = np.array([95.0, 95.0, 103.0, 103.0, 103.0, 103.0],
++                         dtype=np.float64)
++        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, -0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "short"]
++
++    def test_short_ema_filter_allows_close_below_ema(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            trend={
++                "short_ema_filter_enabled": True,
++                "short_ema_period": 3,
++            },
++        )
++        n = 6
++        high = np.array([104.0, 105.0, 106.0, 107.0, 108.0, 109.0],
++                        dtype=np.float64)
++        low = high - 20.0
++        close = np.array([103.0, 103.0, 90.0, 90.0, 90.0, 90.0],
++                         dtype=np.float64)
++        psar = np.array([95.0, 96.0, 108.0, 109.0, 110.0, 111.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, -0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "short"]
++
++
++class TestAtrRatioFilter:
++    """验证可选ATR ratio波动率过滤。"""
++
++    def test_long_signal_blocked_when_atr_ratio_outside_range(self) -> None:
++        cfg = _make_cfg(volatility={
++            "atr_ratio_filter_enabled": True,
++            "long_atr_ratio_min": 0.8,
++            "long_atr_ratio_max": 1.2,
++        })
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, 0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 1.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "long"]
++
++    def test_long_signal_allowed_when_atr_ratio_inside_range(self) -> None:
++        cfg = _make_cfg(volatility={
++            "atr_ratio_filter_enabled": True,
++            "long_atr_ratio_min": 0.8,
++            "long_atr_ratio_max": 1.2,
++        })
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, 0.1, dtype=np.float64)
++        atr_short = np.full(n, 1.0, dtype=np.float64)
++        atr_long = np.full(n, 1.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "long"]
++
++    def test_short_signal_blocked_when_atr_ratio_outside_range(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            volatility={
++                "atr_ratio_filter_enabled": True,
++                "short_atr_ratio_min": 0.8,
++                "short_atr_ratio_max": 1.2,
++            },
++        )
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, -0.1, dtype=np.float64)
++        atr_short = np.full(n, 0.5, dtype=np.float64)
++        atr_long = np.full(n, 1.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "short"]
++
++    def test_short_signal_allowed_when_atr_ratio_inside_range(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            volatility={
++                "atr_ratio_filter_enabled": True,
++                "short_atr_ratio_min": 0.8,
++                "short_atr_ratio_max": 1.2,
++            },
++        )
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 1.0
++        close = high - 0.5
++        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, -0.1, dtype=np.float64)
++        atr_short = np.full(n, 1.0, dtype=np.float64)
++        atr_long = np.full(n, 1.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "short"]
++
++
++class TestEmaDistanceFilter:
++    """验证可选EMA距离过滤。"""
++
++    def test_long_signal_blocked_when_close_too_far_below_ema(self) -> None:
++        cfg = _make_cfg(trend={
++            "ema_distance_filter_enabled": True,
++            "long_ema_period": 3,
++            "long_close_ema_distance_min": -5.0,
++            "long_close_ema_distance_max": 10.0,
++        })
++        n = 6
++        high = np.array([104.0, 105.0, 106.0, 107.0, 108.0, 109.0],
++                        dtype=np.float64)
++        low = high - 30.0
++        close = np.array([103.0, 103.0, 103.0, 80.0, 80.0, 80.0],
++                         dtype=np.float64)
++        psar = np.array([95.0, 96.0, 97.0, 106.0, 108.5, 109.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, 0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "long"]
++
++    def test_long_signal_allowed_when_close_ema_distance_inside_range(self) -> None:
++        cfg = _make_cfg(trend={
++            "ema_distance_filter_enabled": True,
++            "long_ema_period": 3,
++            "long_close_ema_distance_min": -10.0,
++            "long_close_ema_distance_max": 10.0,
++        })
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 10.0
++        close = np.array([95.0, 95.0, 95.0, 96.0, 96.0, 96.0],
++                         dtype=np.float64)
++        psar = np.array([95.0, 96.0, 97.0, 101.0, 103.5, 105.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, 0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "long"]
++
++    def test_short_signal_blocked_when_close_too_far_above_ema(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            trend={
++                "ema_distance_filter_enabled": True,
++                "short_ema_period": 3,
++                "short_close_ema_distance_min": -10.0,
++                "short_close_ema_distance_max": 5.0,
++            },
++        )
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 120.0, 121.0, 122.0],
++                        dtype=np.float64)
++        low = high - 10.0
++        close = np.array([95.0, 95.0, 118.0, 118.0, 118.0, 118.0],
++                         dtype=np.float64)
++        psar = np.array([95.0, 96.0, 104.0, 122.0, 123.0, 124.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, -0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert not [s for s in signals if s.type == "short"]
++
++    def test_short_signal_allowed_when_close_ema_distance_inside_range(self) -> None:
++        cfg = _make_cfg(
++            risk={"enable_long": False, "enable_short": True},
++            trend={
++                "ema_distance_filter_enabled": True,
++                "short_ema_period": 3,
++                "short_close_ema_distance_min": -10.0,
++                "short_close_ema_distance_max": 10.0,
++            },
++        )
++        n = 6
++        high = np.array([100.0, 101.0, 102.0, 103.0, 104.0, 105.0],
++                        dtype=np.float64)
++        low = high - 10.0
++        close = np.array([95.0, 95.0, 96.0, 96.0, 96.0, 96.0],
++                         dtype=np.float64)
++        psar = np.array([95.0, 96.0, 104.0, 105.0, 106.0, 107.0],
++                        dtype=np.float64)
++        macd_hist = np.full(n, -0.1, dtype=np.float64)
++        atr_short = np.full(n, 2.0, dtype=np.float64)
++        atr_long = np.full(n, 5.0, dtype=np.float64)
++
++        signals = generate_signals(
++            high, low, close, psar, macd_hist, atr_short, atr_long, cfg,
++        )
++
++        assert [s for s in signals if s.type == "short"]
++
++
+ # ═══════════════════════════════════════════════════════════════════════════
+ # 止损/止盈计算测试
+ # ═══════════════════════════════════════════════════════════════════════════
+diff --git a/wfa_anti_overfit_parameter_search_methodology.md b/wfa_anti_overfit_parameter_search_methodology.md
+index 0ce97dd..faddf6f 100644
+--- a/wfa_anti_overfit_parameter_search_methodology.md
++++ b/wfa_anti_overfit_parameter_search_methodology.md
+@@ -149,7 +149,7 @@ score = mean(window_oos_return) - 0.5 * std(window_oos_return)
+ 
+ ## 七、先降维，再逐层扩展
+ 
+-13 维同时搜索容易找到历史噪声中的组合。建议先只优化 Tier 1。
++当前 21 维同时搜索容易找到历史噪声中的组合。建议先只优化 Tier 1。
+ 
+ Tier 1 参数：
+ 
+@@ -275,3 +275,145 @@ OOS交易数 >= 100
+ - 是否需要降低交易频率
+ - 是否需要改成多参数簇组合，而不是单参数实盘
+ 
++## 十一、当前执行目标
++
++当前目标不是证明 `exhaustive_v3` 或 `exhaustive_v3_deep` 已经可用，而是建立一条 WFA 优先的搜索路径，找到至少一组能够在严格反过拟合过滤下站住的参数。
++
++目标定义：
++
++```text
++实现并验证一个 WFA 优先的反过拟合参数搜索流程，
++用于寻找能通过 WFA、PSR、DSR、参数稳定性四层过滤的 XAUUSD H1 策略参数。
++```
++
++严格通过标准：
++
++```text
++WFE >= 0.60
++PSR > 0.95
++DSR p-value <= 0.05
++param_stability >= 0.60
++```
++
++建议附加标准：
++
++```text
++worst window OOS Sharpe >= 0
++positive window ratio = 1.00
++每个 WFA OOS 窗口交易数 >= 30
++最终盲测 OOS 收益 > 0
++最终盲测 OOS PF >= 1.05
++```
++
++## 十二、落地执行清单
++
++### 1. 固定最终盲测区间
++
++先锁定数据切分，不再反复修改：
++
++```text
++WFA 搜索区间：2010-01-01 至 2022-12-31
++验证区间：2023-01-01 至 2023-12-31
++最终盲测区间：2024-01-01 至 2025-12-31
++```
++
++`2024-2025` 只用于最终观察，不能被反复用于调参。
++
++### 2. 先复盘已有候选失败原因
++
++对 `output_exhaustive_v3` 和 `output_exhaustive_v3_deep` 的候选做四层复验，记录每个候选失败在哪一层：
++
++```text
++WFA / WFE
++PSR
++DSR
++参数稳定性
++窗口一致性
++```
++
++如果候选普遍失败在 WFE 和 DSR，说明原搜索目标偏向单段 OOS 表现，需要切换为 WFA 优先搜索，而不是继续扩大原 exhaustive 搜索。
++
++### 3. Tier 1 找稳定区域
++
++只搜索最高影响的 5 个参数：
++
++```text
++atr.sl_multiplier
++atr.tp_multiplier
++psar.step
++psar.maximum
++risk.short_fixed_trail_points
++```
++
++先用宽松门槛寻找活着的区域：
++
++```text
++WFE >= 0.20
++PSR > 0.90
++param_stability >= 0.50
++worst window OOS Sharpe >= -0.30
++positive window ratio >= 0.70
++```
++
++此阶段不要追求最高收益，优先找窗口表现不崩的区域。
++
++### 4. 围绕稳定区域做局部搜索
++
++将 Stage A 边缘候选作为 seed config，缩小半径做局部搜索：
++
++```text
++--wfa-seed-config <candidate.yaml>
++--wfa-local-radius-steps 2 或 3
++```
++
++局部搜索的目的不是找孤立冠军，而是确认候选附近是否存在一簇相似表现的参数。
++
++### 5. 加入 Tier 2 提升 WFE 和 DSR
++
++如果 Tier 1 能找到 PSR 高、窗口较平滑但 WFE 不足的区域，再加入 Tier 2：
++
++```text
++atr.short_period
++atr.long_period
++macd.fast
++macd.slow
++macd.signal
++```
++
++推荐方式：
++
++```text
++固定或窄化 Tier 1
++围绕 Tier 1 anchor 搜 Tier 2
++仍然使用 WFA composite 排名
++```
++
++如果 Tier 2 加入后只提高收益但恶化最差窗口，应拒绝该方向。
++
++### 6. 分阶段提高门槛
++
++建议按下面顺序推进：
++
++```text
++Stage A: WFE >= 0.20, PSR > 0.90, stability >= 0.50
++Stage B: WFE >= 0.35, PSR > 0.95, stability >= 0.60
++Stage C: WFE >= 0.50, DSR p-value <= 0.10, stability >= 0.60
++Stage D: WFE >= 0.60, PSR > 0.95, DSR p-value <= 0.05, stability >= 0.60
++```
++
++每次升级门槛前，都要保留上一阶段 CSV 和候选 YAML，避免无法追踪参数来源。
++
++### 7. 最终候选必须输出证据
++
++最终不能只给出参数 YAML，必须同时给出：
++
++```text
++wfa_candidates.csv
++candidate_XX.yaml
++四层过滤结果摘要
++每个 WFA 窗口的 OOS 指标
++参数稳定性邻域测试结果
++最终盲测 OOS 报告
++```
++
++只有当这些证据同时存在，并且四层严格门槛全部通过，才能认为找到可用候选。

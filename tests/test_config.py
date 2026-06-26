@@ -26,7 +26,7 @@ class TestLoadDefaultConfig:
     顶级键都存在。"""
 
     def test_top_level_keys(self, default_cfg: dict) -> None:
-        expected = {"atr", "psar", "macd", "risk"}
+        expected = {"atr", "psar", "macd", "risk", "volatility"}
         assert expected.issubset(default_cfg.keys()), (
             f"Missing top-level keys. Got: {set(default_cfg.keys())}"
         )
@@ -40,10 +40,33 @@ class TestLoadDefaultConfig:
         assert {"step", "maximum"}.issubset(default_cfg["psar"].keys())
 
     def test_macd_has_all_params(self, default_cfg: dict) -> None:
-        assert {"fast", "slow", "signal"}.issubset(default_cfg["macd"].keys())
+        assert {
+            "fast", "slow", "signal",
+            "long_filter_enabled", "long_histogram_min",
+            "long_histogram_min_bars",
+            "short_filter_enabled", "short_histogram_max",
+            "short_histogram_max_bars",
+        }.issubset(default_cfg["macd"].keys())
+
+    def test_trend_has_all_params(self, default_cfg: dict) -> None:
+        assert {
+            "long_ema_filter_enabled", "long_ema_period",
+            "short_ema_filter_enabled", "short_ema_period",
+            "ema_distance_filter_enabled",
+            "long_close_ema_distance_min", "long_close_ema_distance_max",
+            "short_close_ema_distance_min", "short_close_ema_distance_max",
+        }.issubset(default_cfg["trend"].keys())
+
+    def test_volatility_has_all_params(self, default_cfg: dict) -> None:
+        assert {
+            "atr_ratio_filter_enabled",
+            "long_atr_ratio_min", "long_atr_ratio_max",
+            "short_atr_ratio_min", "short_atr_ratio_max",
+        }.issubset(default_cfg["volatility"].keys())
 
     def test_risk_has_all_params(self, default_cfg: dict) -> None:
-        risk_keys = {"short_fixed_trail_points", "buy_stop_offset_points",
+        risk_keys = {"enable_long", "enable_short",
+                     "short_fixed_trail_points", "buy_stop_offset_points",
                      "fixed_lot_size", "allow_hedging", "allow_pyramiding",
                      "pending_order_expiry_bars"}
         assert risk_keys.issubset(default_cfg["risk"].keys())
@@ -65,6 +88,38 @@ class TestDefaultValuesCorrect:
     def test_macd_fast(self, default_cfg: dict) -> None:
         assert default_cfg["macd"]["fast"] == 12
 
+    def test_long_macd_filter_disabled_by_default(self, default_cfg: dict) -> None:
+        assert default_cfg["macd"]["long_filter_enabled"] is False
+        assert default_cfg["macd"]["long_histogram_min"] == 0.0
+        assert default_cfg["macd"]["long_histogram_min_bars"] == 1
+
+    def test_long_trend_filter_disabled_by_default(self, default_cfg: dict) -> None:
+        assert default_cfg["trend"]["long_ema_filter_enabled"] is False
+        assert default_cfg["trend"]["long_ema_period"] == 200
+
+    def test_short_macd_filter_disabled_by_default(self, default_cfg: dict) -> None:
+        assert default_cfg["macd"]["short_filter_enabled"] is False
+        assert default_cfg["macd"]["short_histogram_max"] == 0.0
+        assert default_cfg["macd"]["short_histogram_max_bars"] == 1
+
+    def test_short_trend_filter_disabled_by_default(self, default_cfg: dict) -> None:
+        assert default_cfg["trend"]["short_ema_filter_enabled"] is False
+        assert default_cfg["trend"]["short_ema_period"] == 200
+
+    def test_ema_distance_filter_disabled_by_default(self, default_cfg: dict) -> None:
+        assert default_cfg["trend"]["ema_distance_filter_enabled"] is False
+        assert default_cfg["trend"]["long_close_ema_distance_min"] == -50.0
+        assert default_cfg["trend"]["long_close_ema_distance_max"] == 50.0
+        assert default_cfg["trend"]["short_close_ema_distance_min"] == -50.0
+        assert default_cfg["trend"]["short_close_ema_distance_max"] == 50.0
+
+    def test_atr_ratio_filter_disabled_by_default(self, default_cfg: dict) -> None:
+        assert default_cfg["volatility"]["atr_ratio_filter_enabled"] is False
+        assert default_cfg["volatility"]["long_atr_ratio_min"] == 0.80
+        assert default_cfg["volatility"]["long_atr_ratio_max"] == 1.30
+        assert default_cfg["volatility"]["short_atr_ratio_min"] == 0.80
+        assert default_cfg["volatility"]["short_atr_ratio_max"] == 1.30
+
     def test_risk_fixed_lot_size(self, default_cfg: dict) -> None:
         assert default_cfg["risk"]["fixed_lot_size"] == 0.1
 
@@ -76,6 +131,10 @@ class TestDefaultValuesCorrect:
 
     def test_risk_pending_expiry(self, default_cfg: dict) -> None:
         assert default_cfg["risk"]["pending_order_expiry_bars"] == 5
+
+    def test_direction_flags_enabled_by_default(self, default_cfg: dict) -> None:
+        assert default_cfg["risk"]["enable_long"] is True
+        assert default_cfg["risk"]["enable_short"] is True
 
 
 # ---------------------------------------------------------------------------

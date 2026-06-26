@@ -1,0 +1,18 @@
+atr:
+  sl_multiplier: 2.6
+  tp_multiplier: 2.0
+
+psar:
+  step: 0.03
+  maximum: 0.1
+
+risk:
+  short_fixed_trail_points: 359
+
+macd:
+  long_filter_enabled: true
+  long_histogram_min: 0.0
+  long_histogram_min_bars: 3
+  short_filter_enabled: true
+  short_histogram_max: 0.0
+  short_histogram_max_bars: 3

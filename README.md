@@ -78,6 +78,33 @@ report.txt   — 回测摘要
 - **实盘参考**：用 MT5 数据（与实际交易环境一致）
 - **交叉验证**：Kaggle 上训练参数，MT5 上验证稳健性
 
+### 数据可视化
+
+生成原始行情概览图和 Markdown 摘要：
+
+```bash
+PYTHONPATH=. python src/data_visualization.py \
+  --data data/XAUUSD_H1_data_from_kaggle_2004_2026.csv \
+  --output output_data_visualization/
+```
+
+可选日期过滤：
+
+```bash
+PYTHONPATH=. python src/data_visualization.py \
+  --data data/XAUUSD_H1_data_from_MT5_2010_2025.csv \
+  --start 2020-01-01 \
+  --end 2025-12-31 \
+  --output output_data_visualization/
+```
+
+输出文件：
+
+```
+market_overview.png  — 收盘价/均线、H-L振幅、Volume、收益分布、月度收益热力图
+summary.md           — 行数、时间范围、涨跌幅、最大回撤、波动率等摘要
+```
+
 ---
 
 ## 2. 环境与安装

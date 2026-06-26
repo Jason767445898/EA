@@ -1,0 +1,17 @@
+set,candidate,path,oos_trades,oos_return_pct,oos_sharpe,oos_pf,oos_max_dd,wfe,wfa_pass,psr,psr_pass,dsr,dsr_pvalue,dsr_pass,param_stability,stability_pass,all_four_pass
+output_exhaustive_v3,candidate_01,output_exhaustive_v3/live_candidates/candidate_01.yaml,681,85.75,2.94,1.41,6.74,0.0929,false,1.0000,true,0.8505,0.1495,false,0.8017,true,false
+output_exhaustive_v3,candidate_02,output_exhaustive_v3/live_candidates/candidate_02.yaml,652,94.37,3.01,1.39,9.18,0.0825,false,1.0000,true,0.8219,0.1781,false,0.7580,true,false
+output_exhaustive_v3,candidate_03,output_exhaustive_v3/live_candidates/candidate_03.yaml,506,82.13,2.59,1.42,9.48,0.0840,false,1.0000,true,0.7358,0.2642,false,0.7184,true,false
+output_exhaustive_v3,candidate_04,output_exhaustive_v3/live_candidates/candidate_04.yaml,534,88.15,3.34,1.47,7.46,0.0890,false,0.9999,true,0.7028,0.2972,false,0.6940,true,false
+output_exhaustive_v3,candidate_05,output_exhaustive_v3/live_candidates/candidate_05.yaml,695,70.16,2.64,1.35,10.17,0.0826,false,1.0000,true,0.8189,0.1811,false,0.8130,true,false
+output_exhaustive_v3,candidate_06,output_exhaustive_v3/live_candidates/candidate_06.yaml,636,105.60,3.54,1.58,6.84,0.0809,false,1.0000,true,0.8448,0.1552,false,0.7522,true,false
+output_exhaustive_v3,candidate_07,output_exhaustive_v3/live_candidates/candidate_07.yaml,542,83.07,2.36,1.37,11.11,0.0858,false,1.0000,true,0.7243,0.2757,false,0.7112,true,false
+output_exhaustive_v3,candidate_08,output_exhaustive_v3/live_candidates/candidate_08.yaml,607,69.15,3.15,1.42,6.16,0.0965,false,1.0000,true,0.9096,0.0904,false,0.7151,true,false
+output_exhaustive_v3_deep,candidate_01,output_exhaustive_v3_deep/live_candidates/candidate_01.yaml,735,109.01,3.93,1.46,8.13,0.0786,false,1.0000,true,0.7376,0.2624,false,0.7885,true,false
+output_exhaustive_v3_deep,candidate_02,output_exhaustive_v3_deep/live_candidates/candidate_02.yaml,681,85.75,2.94,1.41,6.74,0.0929,false,1.0000,true,0.8505,0.1495,false,0.8017,true,false
+output_exhaustive_v3_deep,candidate_03,output_exhaustive_v3_deep/live_candidates/candidate_03.yaml,579,149.41,3.94,1.50,5.55,0.0758,false,0.9997,true,0.6459,0.3541,false,0.6900,true,false
+output_exhaustive_v3_deep,candidate_04,output_exhaustive_v3_deep/live_candidates/candidate_04.yaml,548,70.44,2.48,1.31,12.18,0.0925,false,1.0000,true,0.8609,0.1391,false,0.7166,true,false
+output_exhaustive_v3_deep,candidate_05,output_exhaustive_v3_deep/live_candidates/candidate_05.yaml,652,94.37,3.01,1.39,9.18,0.0825,false,1.0000,true,0.8219,0.1781,false,0.7580,true,false
+output_exhaustive_v3_deep,candidate_06,output_exhaustive_v3_deep/live_candidates/candidate_06.yaml,506,82.13,2.59,1.42,9.48,0.0840,false,1.0000,true,0.7358,0.2642,false,0.7184,true,false
+output_exhaustive_v3_deep,candidate_07,output_exhaustive_v3_deep/live_candidates/candidate_07.yaml,534,88.15,3.34,1.47,7.46,0.0890,false,0.9999,true,0.7028,0.2972,false,0.6940,true,false
+output_exhaustive_v3_deep,candidate_08,output_exhaustive_v3_deep/live_candidates/candidate_08.yaml,516,80.26,3.15,1.47,8.32,0.0918,false,1.0000,true,0.9450,0.0550,false,0.8063,true,false
